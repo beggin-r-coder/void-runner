@@ -26,6 +26,7 @@ func _initialize() -> void:
 	if _want("bot"): test_bot_survival()
 	if _want("decor"): test_decor_envelope()
 	if _want("tilt"): test_tilt_math()
+	if _want("orbs"): test_orbs_visible()
 	if _want("pool"): test_pool_cycling()
 	if _want("save"): test_save_store()
 	if _want("sweep"): await test_swept_collision()
@@ -337,6 +338,36 @@ func test_tilt_math() -> void:
 	t.free()
 
 
+## Energy orbs must actually render: the chunk's orb MultiMesh is in the tree,
+## visible, and has one placed instance per pickup - across pool reuse.
+func test_orbs_visible() -> void:
+	print("[energy orbs are visible]")
+	var themes: Array = load("res://game/scenes/run_root.gd").THEMES
+	var mats := GameMaterials.new(themes)
+	var holder := Node3D.new()
+	root.add_child(holder)
+	var dresser := WorldDresser.new()
+	holder.add_child(dresser)
+	dresser.setup(themes, mats)
+	var d := CorridorDirector.new()
+	holder.add_child(d)
+	d.setup(HANDLING, DIFFICULTY, dresser)
+	var bad := 0
+	var checked := 0
+	for round_i in 3:  # spawn, despawn and reuse pooled orb meshes
+		d.reset(70 + round_i, 0.0, 0.0, 2)
+		for p in d.plans:
+			var plan := p as ChunkPlan
+			if plan.root == null or plan.pickups.is_empty():
+				continue
+			checked += 1
+			var omi := plan.orb_mm
+			if omi == null or not omi.is_visible_in_tree() or omi.multimesh.visible_instance_count != plan.pickups.size():
+				bad += 1
+	check(checked > 0 and bad == 0, "every spawned chunk with pickups shows its orbs (%d chunks checked over 3 reuse rounds, %d bad)" % [checked, bad])
+	holder.free()
+
+
 func test_pool_cycling() -> void:
 	print("[pool cycling]")
 	var parent := Node3D.new()
@@ -357,6 +388,11 @@ func test_pool_cycling() -> void:
 	pool.release(n2)
 	pool.release(n2)
 	check(pool.free_count(&"obs") == 8, "double release is ignored")
+	# plain Node3D (no on_acquire hook) parked hidden must come back visible
+	var n3 := pool.acquire(&"obs") as Node3D
+	check(n3.visible, "re-acquired plain node is visible again (no on_acquire hook)")
+	pool.release(n3)
+	check(not n3.visible, "released plain node is hidden")
 	parent.free()
 
 

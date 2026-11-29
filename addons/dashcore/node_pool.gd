@@ -41,6 +41,9 @@ func acquire(key: StringName) -> Node:
 	n.set_meta("pool_active", true)
 	if n.has_method("on_acquire"):
 		n.on_acquire()
+	elif n is Node3D:
+		# mirror of _park(): parked plain nodes are hidden, so show them again
+		(n as Node3D).visible = true
 	return n
 
 
