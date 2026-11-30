@@ -79,6 +79,8 @@ func setup(p_game: Node) -> void:
 		game._build_ship(id)
 	if automated:
 		game.pause_on_focus_loss = false
+	if flags.has("soak") or flags.has("shots") or flags.has("perf") or (flags.has("state") and str(flags["state"]) != "revive"):
+		game.revive_enabled = false
 	if flags.has("legacy-steer"):
 		game.cfg.smooth_steering = false
 	# tuning overrides for HandlingConfig smoothing (used with --trace-steer)
@@ -128,10 +130,10 @@ func _build_stages() -> void:
 		_milestones.append(["sector%d" % (w + 1), w * diff.theme_length + 180.0, game.THEMES[w].display_name])
 	_milestones.append(["loop", diff.theme_count * diff.theme_length + 180.0, game.THEMES[0].display_name])
 	_milestones.sort_custom(func(a: Array, b: Array) -> bool: return a[1] < b[1])
-	STAGES.assign(["boot", "launch", "steer", "roll", "running", "band1", "pause"])
+	STAGES.assign(["boot", "launch", "steer", "roll", "running", "band1", "pause", "powerups"])
 	for m in _milestones:
 		STAGES.append(m[0])
-	STAGES.append_array(["crash", "results", "hangar", "settings", "retry", "tilt"])
+	STAGES.append_array(["crash", "revive", "results", "hangar", "settings", "controls", "retry", "tilt"])
 	_until = STAGES.size() - 1
 
 
@@ -211,6 +213,34 @@ func click(c: Control) -> void:
 		e.global_position = pos
 		Input.parse_input_event(e)
 		await _frames(2)
+
+
+func mouse_drag(from: Vector2, to: Vector2, steps: int = 8) -> void:
+	var b := InputEventMouseButton.new()
+	b.button_index = MOUSE_BUTTON_LEFT
+	b.pressed = true
+	b.position = from
+	b.global_position = from
+	Input.parse_input_event(b)
+	await _frames(2)
+	var last := from
+	for i in range(1, steps + 1):
+		var p := from.lerp(to, float(i) / steps)
+		var m := InputEventMouseMotion.new()
+		m.position = p
+		m.global_position = p
+		m.relative = p - last
+		m.button_mask = MOUSE_BUTTON_MASK_LEFT
+		last = p
+		Input.parse_input_event(m)
+		await _frames(1)
+	var r := InputEventMouseButton.new()
+	r.button_index = MOUSE_BUTTON_LEFT
+	r.pressed = false
+	r.position = to
+	r.global_position = to
+	Input.parse_input_event(r)
+	await _frames(2)
 
 
 func key(code: Key) -> void:
@@ -375,6 +405,10 @@ func _autotest() -> void:
 	if await _stop_if_until(_si("pause")): return
 
 	# 6-10 progression: difficulty bands and sectors
+	# powerups: a real pickup on the certified route, then each effect
+	await _powerup_stage()
+	if await _stop_if_until(_si("powerups")): return
+
 	for ms in _milestones:
 		var ok: bool = await _fly_to(float(ms[1]))
 		var expect_theme: int = g.DIFFICULTY.theme_for(float(ms[1]))
@@ -390,20 +424,41 @@ func _autotest() -> void:
 		if await _stop_if_until(_si(ms[0])): return
 
 	# 11 crash: hands off the controls and fly straight until something is hit
-	var credits_before := int(Save.data["credits"])
+	# crash: hands off; the SAVE ME prompt appears (credits topped up via the ledger)
+	Save.grant_reward("dev:revive:%d" % g.session.run_id, 600)
 	g.ship.follower = null
 	g.ship.target = Vector2(g.ship.position.x, g.ship.position.y)
-	var crashed := await _wait(func() -> bool: return not g.session.is_live(), 60.0)
-	status(_si("crash"), crashed, "reason=\"%s\"" % g._crash_reason)
+	var prompted := await _wait(func() -> bool: return g.session.state == RunSession.State.REVIVE_PENDING, 60.0)
+	status(_si("crash"), prompted and ui.revive_panel.visible, "reason=\"%s\" save-me cost=%d" % [g._crash_reason, g.revive_cost()])
 	if await _stop_if_until(_si("crash")): return
 
-	# 12 results + reward ledger
+	# revive: click REVIVE -> back in the race, distance kept, credits spent, protected
+	var d_before: float = g.ship.distance_travelled
+	var cr_before := int(Save.data["credits"])
+	var cost1: int = g.revive_cost()
+	await click(ui.buttons["revive:REVIVE"])
+	var back: bool = g.session.state == RunSession.State.RUNNING and ui.hud.visible
+	# carried on from where it crashed (not reset), allowing for travel during the click
+	var kept: bool = g.ship.distance_travelled >= d_before - 1.0 and g.ship.distance_travelled < d_before + 80.0
+	var paid: bool = int(Save.data["credits"]) == cr_before - cost1
+	var protected: bool = g.ship.invulnerable and g._protect_t > 2.0
+	await _wait(func() -> bool: return g._protect_t <= 0.0, 6.0)
+	var unprotected: bool = not g.ship.invulnerable
+	# second crash: cost doubled; decline -> results
+	var prompted2 := await _wait(func() -> bool: return g.session.state == RunSession.State.REVIVE_PENDING, 60.0)
+	var cost2: int = g.revive_cost()
+	var credits_before := int(Save.data["credits"])  # declining pays the run out immediately
+	await click(ui.buttons["revive:NO THANKS"])
+	status(_si("revive"), back and kept and paid and protected and unprotected and prompted2 and cost2 == cost1 * 2, "resumed=%s distance_kept=%s paid=%d protected=%s then_unprotected=%s second_cost=%d" % [back, kept, cost1, protected, unprotected, cost2])
+	if await _stop_if_until(_si("revive")): return
+
+	# results + reward ledger
 	var at_results := await _wait(func() -> bool: return g.session.state == RunSession.State.RESULTS, 10.0)
 	var earned: int = g.score.credits_earned()
+	await _frames(3)
 	status(_si("results"), at_results and ui.results.visible and int(Save.data["credits"]) == credits_before + earned, "earned=%d" % earned)
 	if await _stop_if_until(_si("results")): return
 
-	# 13 hangar: back to menu, open hangar, buy + equip the next livery if affordable
 	await click(ui.buttons["results:MENU"])
 	await click(ui.buttons["menu:HANGAR"])
 	await click(ui.buttons["hangar:>"])
@@ -437,15 +492,33 @@ func _autotest() -> void:
 	await click(tilt_toggle)
 	var tilt_on: bool = Save.setting("tilt") == true and g.tilt.enabled
 	status(_si("settings"), ui.settings_panel.visible and on and off and tilt_on, "reduced motion on/off, tilt switched on=%s" % tilt_on)
-	await click(ui.buttons["settings:DONE"])
 	if await _stop_if_until(_si("settings")): return
+
+	# controls: real drag of the left roll button in the editor, save, HUD uses it
+	await click(ui.buttons["settings:CONTROLS LAYOUT"])
+	await _frames(4)
+	var handle: Control = ui.buttons["controls:handle_left"]
+	var from := _screen_pos(handle)
+	var vp2: Viewport = g.get_viewport()
+	var to := vp2.get_screen_transform() * (vp2.get_visible_rect().size * Vector2(0.3, 0.55))
+	await mouse_drag(from, to)
+	var frac: Vector2 = ui.editor_fraction(handle)
+	await click(ui.buttons["controls:SAVE"])
+	var saved := Vector2(float(Save.setting("roll_lx")), float(Save.setting("roll_ly")))
+	var moved_ok := saved.distance_to(frac) < 0.01 and saved.distance_to(Vector2(0.05, 0.9)) > 0.15
+	await click(ui.buttons["settings:DONE"])
+	status(_si("controls"), moved_ok and ui.settings_panel.visible == false, "left roll button saved at (%.2f, %.2f)" % [saved.x, saved.y])
+	if await _stop_if_until(_si("controls")): return
 
 	g.tilt.override_gravity = TiltInput.simulated_gravity(30.0, 0.0)
 	# 15 retry: second launch skips the tutorial and goes through the countdown
 	await click(ui.buttons["menu:tap"])
 	var countdown: bool = g.session.state == RunSession.State.COUNTDOWN
 	var live := await _wait(func() -> bool: return g.session.state == RunSession.State.RUNNING, 10.0)
-	status(_si("retry"), countdown and live and ui.hud.visible)
+	var rl: Control = ui.buttons["hud:roll_left"]
+	var centre_frac: Vector2 = (rl.position + rl.size * 0.5) / ui.hud.size
+	var layout_ok := centre_frac.distance_to(Vector2(float(Save.setting("roll_lx")), float(Save.setting("roll_ly")))) < 0.02
+	status(_si("retry"), countdown and live and ui.hud.visible and layout_ok, "HUD roll button at saved layout=%s" % layout_ok)
 	if await _stop_if_until(_si("retry")): return
 
 	# tilt: simulated sensor - roll right/left, pitch away, then recalibrate via the pause menu
@@ -581,6 +654,84 @@ func _trace_steer() -> void:
 	finish(0)
 
 
+func _powerup_stage() -> void:
+	var g := game
+	var notes: PackedStringArray = []
+	g.ship.invulnerable = true
+	# 1. a real pickup: regenerate ahead with power-ups guaranteed, fly into the first
+	g.director.powerup_chance = 1.0
+	_warp_to(g.ship.distance_travelled + 20.0)
+	g.director.powerup_chance = 0.24
+	var target: ChunkPlan = null
+	for p in g.director.plans:
+		if (p as ChunkPlan).powerup_alive and (p as ChunkPlan).root:
+			target = p
+			break
+	var picked := false
+	if target:
+		g.ship.follower = null
+		var want: int = target.powerup_type
+		g.ship.target = Vector2(target.powerup_pos.x, target.powerup_pos.y)
+		picked = await _wait(func() -> bool: return g.powerups.is_active(want), 20.0)
+		notes.append("picked %s=%s" % [Powerups.name_of(want), picked])
+	g.powerups.reset()
+	# 2. shield absorbs a crash
+	g.activate_powerup(Powerups.Type.SHIELD)
+	g.ship.invulnerable = false
+	g.ship.alive = false
+	g._on_crash(null)
+	var absorbed: bool = g.session.is_live() and g.ship.alive and not g.powerups.is_active(Powerups.Type.SHIELD) and g.ship.invulnerable
+	notes.append("shield_absorbed=%s" % absorbed)
+	await _wait(func() -> bool: return g._protect_t <= 0.0, 4.0)
+	g.ship.invulnerable = true
+	# 3. magnet pulls orbs from 4.5 m off the line
+	g.director.powerup_chance = 0.0
+	_warp_to(g.ship.distance_travelled + 20.0)
+	await _frames(5)
+	g.activate_powerup(Powerups.Type.MAGNET)
+	var orbs0: int = g.score.orbs
+	var line := _nearest_orb_line()
+	if line != Vector2.INF:
+		g.ship.follower = null
+		g.ship.target = g.ship.clamp_bounds(line + Vector2(4.5 if line.x < 0.0 else -4.5, 0.0))
+	await _wait(func() -> bool: return g.score.orbs > orbs0 + 1, 6.0)
+	var magnet_ok: bool = g.score.orbs > orbs0
+	notes.append("magnet_pulled=%d" % (g.score.orbs - orbs0))
+	# 4. time warp slows the ship
+	var v0: float = g.ship.forward_speed
+	g.activate_powerup(Powerups.Type.TIME_WARP)
+	await _wait(func() -> bool: return g.ship.forward_speed < v0 * 0.8, 3.0)
+	var warp_ok: bool = g.ship.forward_speed < v0 * 0.8
+	notes.append("time_warp %.0f->%.0f m/s" % [v0, g.ship.forward_speed])
+	# 5. double score doubles points
+	g.activate_powerup(Powerups.Type.DOUBLE)
+	await _frames(3)
+	var s0: int = g.score.score()
+	var dd0: float = g.score.distance
+	await _wait(func() -> bool: return g.score.distance > dd0 + 40.0, 5.0)
+	var gain: float = g.score.score() - s0
+	var travelled: float = g.score.distance - dd0
+	var double_ok: bool = g.score.multiplier == 2 and gain >= travelled * 1.8
+	notes.append("double: +%d pts over %.0f m" % [int(gain), travelled])
+	g.powerups.reset()
+	g.director.powerup_chance = 0.24
+	g.ship.follower = g._follower
+	g.ship.invulnerable = false
+	status(_si("powerups"), picked and absorbed and magnet_ok and warp_ok and double_ok, "  ".join(notes))
+
+
+func _nearest_orb_line() -> Vector2:
+	var g := game
+	for p in g.director.plans:
+		var plan := p as ChunkPlan
+		if plan.root == null or plan.pickups.is_empty() or plan.z_start > g.ship.position.z:
+			continue
+		for i in plan.pickups.size():
+			if plan.pickup_alive[i] == 1 and plan.pickups[i].z + plan.z_start < g.ship.position.z - 15.0:
+				return Vector2(plan.pickups[i].x, plan.pickups[i].y)
+	return Vector2.INF
+
+
 # --- single state for a screenshot -----------------------------------------------------
 
 func _single_state() -> void:
@@ -593,12 +744,16 @@ func _single_state() -> void:
 		Save.data["tutorial_done"] = true
 	await _frames(5)
 	match st:
-		"settings", "hangar":
+		"settings", "hangar", "controls":
 			g.ui.show_screen(st)
-		"tutorial", "countdown", "hud", "pause", "results", "roll", "bank":
+			if st == "controls":
+				await _frames(3)
+		"tutorial", "countdown", "hud", "pause", "results", "roll", "bank", "revive", "powerups", "pickup":
+			if st == "powerups" or st == "pickup":
+				g.director.powerup_chance = 1.0
 			g._start_run()
-			if d > 0.0:
-				_warp_to(d)
+			if d > 0.0 or st == "powerups" or st == "pickup":
+				_warp_to(maxf(d, 300.0))
 			if st == "countdown":
 				await _frames(4)
 			else:
@@ -618,6 +773,28 @@ func _single_state() -> void:
 			elif st == "results":
 				_crash_into_nearest()
 				await _wait(func() -> bool: return g.session.state == RunSession.State.RESULTS, 10.0)
+			elif st == "revive":
+				Save.grant_reward("dev:shot", 400)
+				g.ship.invulnerable = false
+				_crash_into_nearest()
+				await _wait(func() -> bool: return g.session.state == RunSession.State.REVIVE_PENDING, 10.0)
+				await _wait(func() -> bool: return false, 1.2)
+			elif st == "pickup":
+				# fly at a power-up and stop when it is ~22 m ahead
+				var tgt: ChunkPlan = null
+				for p in g.director.plans:
+					if (p as ChunkPlan).powerup_alive and (p as ChunkPlan).root and (p as ChunkPlan).z_start + (p as ChunkPlan).powerup_pos.z < g.ship.position.z - 30.0:
+						tgt = p
+						break
+				if tgt:
+					g.ship.follower = null
+					g.ship.target = g.ship.clamp_bounds(Vector2(tgt.powerup_pos.x + (2.5 if tgt.powerup_pos.x < 0.0 else -2.5), tgt.powerup_pos.y - 0.6))
+					# the shot is taken ~20 frames later, so stop well before it
+					await _wait(func() -> bool: return tgt.z_start + tgt.powerup_pos.z > g.ship.position.z - 55.0, 15.0)
+			elif st == "powerups":
+				for t in [Powerups.Type.SHIELD, Powerups.Type.MAGNET, Powerups.Type.DOUBLE]:
+					g.activate_powerup(t)
+				await _wait(func() -> bool: return false, 1.5)
 	if st not in ["roll", "bank"]:
 		await _frames(20)
 	if flags.has("shot"):

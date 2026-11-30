@@ -17,6 +17,10 @@ var exit_mask: PackedByteArray = PackedByteArray()
 var attempts: int = 1
 var fell_back: bool = false
 var root: Node3D                # active visual root while spawned
+var powerup_type: int = -1            # Powerups.Type or -1
+var powerup_pos: Vector3 = Vector3.ZERO  # chunk-local, on the certified route
+var powerup_alive: bool = false
+var powerup_node: Node3D
 var orb_mm: MultiMeshInstance3D       # all energy orbs of this chunk: one draw
 var pickup_alive: PackedByteArray = PackedByteArray()
 

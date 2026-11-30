@@ -41,9 +41,10 @@ func build() -> void:
 			_mm_glow_b = _mmi(meshes["shard"], 14)
 		1:
 			var asts: Array = meshes["asteroids_lo"]
-			_mm_main = _mmi(asts[0], 26)
-			_mm_alt = _mmi(asts[3], 26)
-			_mm_glow = _mmi(meshes["shard"], 10)
+			# decluttered: fewer, farther background rocks so hazards read clearly
+			_mm_main = _mmi(asts[0], 14)
+			_mm_alt = _mmi(asts[3], 14)
+			_mm_glow = _mmi(meshes["shard"], 5)
 			_hero = _mi(asts[5])
 		_:
 			var floor_mesh := BoxMesh.new()
@@ -239,21 +240,21 @@ func _belt(rng: RandomNumberGenerator, length: float, tm: Dictionary) -> void:
 		m.material_override = tm["deco_rock"]
 		var mm := m.multimesh
 		for i in mm.instance_count:
-			var s := rng.randf_range(0.6, 2.0)
-			if rng.randf() < 0.25:
-				s = rng.randf_range(3.0, 9.0)
+			var s := rng.randf_range(1.0, 2.6)
+			if rng.randf() < 0.3:
+				s = rng.randf_range(4.0, 10.0)
 			var ang := rng.randf() * TAU
-			var r := rng.randf_range(12.0 + s, 85.0)
+			var r := rng.randf_range(20.0 + s, 95.0)
 			var p := Vector3(cos(ang) * r, sin(ang) * r * 0.7, -rng.randf_range(-5.0, length + 5.0))
-			if absf(p.x) < 10.5 + s and absf(p.y) < 7.0 + s:
-				p.x = sign(p.x + 0.001) * (10.5 + s + rng.randf_range(0.0, 6.0))
+			if absf(p.x) < 16.0 + s and absf(p.y) < 11.0 + s:
+				p.x = sign(p.x + 0.001) * (16.0 + s + rng.randf_range(0.0, 8.0))
 			var b := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3.ONE * s)
 			_put(mm, i, Transform3D(b, p))
 	var mg := _mm_glow.multimesh
 	_mm_glow.material_override = tm["crystal"]
 	for i in mg.instance_count:
 		var ang2 := rng.randf() * TAU
-		var r2 := rng.randf_range(16.0, 60.0)
+		var r2 := rng.randf_range(28.0, 75.0)
 		var s2 := rng.randf_range(0.8, 2.5)
 		var b2 := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3(s2, s2 * 2.5, s2))
 		_put(mg, i, Transform3D(b2, Vector3(cos(ang2) * r2, sin(ang2) * r2 * 0.7, -rng.randf_range(0.0, length))))

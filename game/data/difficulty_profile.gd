@@ -3,8 +3,8 @@ extends Resource
 ## Difficulty raises one variable at a time: speed, then pattern complexity,
 ## then hazard density. Pressure waves are followed by recovery space.
 
-@export var band_distances: PackedFloat32Array = PackedFloat32Array([0.0, 600.0, 1600.0, 3000.0])
-@export var density_by_band: PackedFloat32Array = PackedFloat32Array([0.55, 0.75, 0.95, 1.15])
+@export var band_distances: PackedFloat32Array = PackedFloat32Array([0.0, 800.0, 2000.0, 3600.0])
+@export var density_by_band: PackedFloat32Array = PackedFloat32Array([0.5, 0.68, 0.85, 1.0])
 @export var pressure_seconds: float = 40.0
 @export var theme_length: float = 1500.0
 @export var theme_count: int = 6

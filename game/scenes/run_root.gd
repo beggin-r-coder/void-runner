@@ -33,6 +33,16 @@ var sensor: NearMissSensor = NearMissSensor.new()
 var input: InputRouter
 var tilt: TiltInput
 var governor: PerfGovernor
+var powerups: Powerups = Powerups.new()
+## Revive ("save me"): credits, cost doubles each use within a run.
+var revive_enabled: bool = true
+var revive_base_cost: int = 150
+var revive_timeout: float = 5.0
+var revives_per_run: int = 2
+var _revive_count: int = 0
+var _revive_t: float = 0.0
+var _protect_t: float = 0.0
+var _shield_bubble: MeshInstance3D
 var mats: GameMaterials
 var world: Node3D
 var dresser: WorldDresser
@@ -253,6 +263,8 @@ func _build_ui() -> void:
 	ui.livery_selected.connect(_on_livery_selected)
 	ui.roll_pressed.connect(_try_roll)
 	ui.recalibrate_pressed.connect(_recalibrate_tilt)
+	ui.revive_pressed.connect(_accept_revive)
+	ui.revive_declined.connect(_decline_revive)
 	ui.hangar_toggled.connect(func(open: bool) -> void: cam.framing_target = 1.0 if open else 0.0)
 
 
@@ -362,6 +374,11 @@ func _reset_world(seed_value: int, start_distance: float = 0.0, opening: int = 2
 	director.reset(seed_value, 0.0, start_distance, opening)
 	score.reset()
 	score.distance = start_distance
+	powerups.reset()
+	_revive_count = 0
+	_protect_t = 0.0
+	if _shield_bubble:
+		_shield_bubble.visible = false
 	sensor.reset()
 	fx.clear_trails()
 	fx.set_ship_visible(true)
@@ -480,6 +497,8 @@ func _physics_process(delta: float) -> void:
 			_run_step(delta)
 		RunSession.State.CRASHED:
 			_crash_step(delta)
+		RunSession.State.REVIVE_PENDING:
+			_revive_pending_step(delta)
 		_:
 			pass
 
@@ -538,11 +557,18 @@ func _run_step(delta: float) -> void:
 			ui.show_hint(false)
 		if input.touched_this_run and _tutorial_t > 4.0:
 			session.transition(RunSession.State.RUNNING)
+	if powerups.is_active(Powerups.Type.TIME_WARP):
+		target_speed *= 0.7
 	ship.forward_speed = move_toward(ship.forward_speed, target_speed, delta * 20.0)
+	var d0 := ship.distance_travelled
 	if not ship.step(delta):
 		return
+	score.multiplier = 2 if powerups.is_active(Powerups.Type.DOUBLE) else 1
+	score.add_distance(ship.distance_travelled - d0)
 	score.distance = ship.distance_travelled
 	score.tick(delta)
+	powerups.tick(delta)
+	_update_protection(delta)
 	if score.distance >= distance_cap:
 		survived_cap = true
 		ship.alive = false
@@ -552,6 +578,7 @@ func _run_step(delta: float) -> void:
 		_on_near_miss(ev)
 	_collect_pickups()
 	ui.set_hud(score.score(), score.distance, ship.forward_speed, score.combo, score.combo_timer / cfg.combo_timeout, cfg.speed_t(ship.forward_speed))
+	ui.set_powerups(powerups.fractions())
 
 
 func _recalibrate_tilt() -> void:
@@ -597,24 +624,100 @@ func _on_near_miss(ev: Dictionary) -> void:
 
 func _collect_pickups() -> void:
 	var sp := ship.global_position
+	var magnet := powerups.is_active(Powerups.Type.MAGNET)
+	var reach2 := 4.0
 	for p in director.plans:
 		var plan := p as ChunkPlan
-		if plan.root == null or plan.pickups.is_empty() or sp.z > plan.z_start + 5.0 or sp.z < plan.z_end() - 5.0:
+		if plan.root == null or sp.z > plan.z_start + 12.0 or sp.z < plan.z_end() - 12.0:
 			continue
 		for i in plan.pickups.size():
 			if plan.pickup_alive[i] == 0:
 				continue
 			var wp := plan.pickups[i] + Vector3(0, 0, plan.z_start)
-			if wp.distance_squared_to(sp) < 4.0:
+			if magnet:
+				# pull orbs within ~12 m toward the ship
+				var to := sp - wp
+				if to.length() < 12.0 and to.z < 6.0:
+					plan.pickups[i] += to * minf(1.0, get_physics_process_delta_time() * 9.0)
+					wp = plan.pickups[i] + Vector3(0, 0, plan.z_start)
+					if plan.orb_mm:
+						plan.orb_mm.multimesh.set_instance_transform(i, Transform3D(Basis.IDENTITY, plan.pickups[i]))
+			if wp.distance_squared_to(sp) < reach2 * (4.0 if magnet else 1.0):
 				score.orbs += 1
 				dresser.collect_orb(plan, i)
 				Sfx.play("chime", 1.0 + 0.05 * (score.orbs % 8))
+		if plan.powerup_alive:
+			var pw := plan.powerup_pos + Vector3(0, 0, plan.z_start)
+			if pw.distance_squared_to(sp) < 2.6 * 2.6:
+				var t := plan.powerup_type
+				dresser.collect_powerup(plan)
+				activate_powerup(t)
+
+
+func activate_powerup(t: int) -> void:
+	powerups.activate(t)
+	var col := Powerups.color_of(t)
+	ui.popup(Powerups.name_of(t) + "!", col)
+	ui.flash(col, 0.18)
+	fx.surge(0.5)
+	Sfx.play("chime", 0.7)
+	Sfx.play("whoosh", 1.2, -4.0)
+	_vibrate(25)
+	if t == Powerups.Type.SHIELD:
+		_show_bubble(true, col)
+
+
+func _show_bubble(on: bool, col: Color = Color(0.35, 0.75, 1.0)) -> void:
+	if _shield_bubble == null:
+		_shield_bubble = MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 2.3
+		sm.height = 3.0
+		sm.radial_segments = 24
+		sm.rings = 12
+		_shield_bubble.mesh = sm
+		_shield_bubble.material_override = mats.shock(col)
+		_shield_bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ship.add_child(_shield_bubble)
+	(_shield_bubble.material_override as ShaderMaterial).set_shader_parameter("color", col)
+	(_shield_bubble.material_override as ShaderMaterial).set_shader_parameter("energy", 1.6)
+	_shield_bubble.visible = on
+
+
+## Shield bubble / post-revive protection: visual + temporary pass-through.
+func _update_protection(delta: float) -> void:
+	if _protect_t > 0.0:
+		_protect_t -= delta
+		if _shield_bubble:
+			# blink in the last second
+			_shield_bubble.visible = _protect_t > 1.0 or fmod(_protect_t, 0.2) < 0.12
+		if _protect_t <= 0.0:
+			ship.invulnerable = invulnerable_runs
+			_show_bubble(powerups.is_active(Powerups.Type.SHIELD))
+	elif _shield_bubble and _shield_bubble.visible and not powerups.is_active(Powerups.Type.SHIELD):
+		_shield_bubble.visible = false
+
+
+func _protect(seconds: float, col: Color) -> void:
+	_protect_t = seconds
+	ship.invulnerable = true
+	_show_bubble(true, col)
 
 
 func _on_crash(collider: Object) -> void:
 	var hazard := "debris"
 	if collider is ObstacleNode:
 		hazard = (collider as ObstacleNode).hazard_name
+	if not survived_cap and session.is_live() and powerups.consume_shield():
+		# the shield takes the hit: shatter it and pass through for a moment
+		ship.alive = true
+		_protect(1.5, Powerups.color_of(Powerups.Type.SHIELD))
+		burst.near_miss(ship.global_position + Vector3(0, 0, -1.5), Powerups.color_of(Powerups.Type.SHIELD))
+		cam.add_shake(0.7)
+		ui.popup("SHIELD ABSORBED " + hazard.to_upper(), Powerups.color_of(Powerups.Type.SHIELD))
+		Sfx.play("boom", 1.6, -10.0)
+		_vibrate(60)
+		return
 	if not session.crash(score.score()):
 		return
 	_crash_reason = "You clipped %s at %d km/h" % [hazard, int(ship.forward_speed * 3.6)]
@@ -639,7 +742,68 @@ func _crash_step(delta: float) -> void:
 	if _crash_real_t > crash_delay:
 		_ts_goal = 1.0
 		Engine.time_scale = time_base
+		if revive_enabled and not survived_cap and _revive_count < revives_per_run:
+			_offer_revive()
+		else:
+			_finish_run()
+
+
+func revive_cost() -> int:
+	return revive_base_cost * int(pow(2, _revive_count))
+
+
+func _offer_revive() -> void:
+	if not session.transition(RunSession.State.REVIVE_PENDING):
 		_finish_run()
+		return
+	_revive_t = revive_timeout
+	ui.show_revive(revive_cost(), int(Save.data["credits"]), revive_timeout)
+
+
+func _revive_pending_step(delta: float) -> void:
+	_revive_t -= delta / maxf(Engine.time_scale, 0.001) * time_base
+	ui.set_revive_time(clampf(_revive_t / revive_timeout, 0.0, 1.0))
+	if _revive_t <= 0.0:
+		_decline_revive()
+
+
+func _accept_revive() -> void:
+	if session.state != RunSession.State.REVIVE_PENDING:
+		return
+	var cost := revive_cost()
+	if not Save.spend(cost):
+		return
+	_revive_count += 1
+	session.transition(RunSession.State.RUNNING)
+	_revive()
+
+
+func _decline_revive() -> void:
+	if session.state != RunSession.State.REVIVE_PENDING:
+		return
+	_finish_run()
+
+
+## Back in the run: a clear recovery stretch ahead, combo cleared, 3 s of
+## protection (guide p.9), score and distance kept.
+func _revive() -> void:
+	var d := ship.distance_travelled
+	ship.reset_to(Vector3(0.0, 0.0, ship.position.z))
+	ship.distance_travelled = d
+	ship.forward_speed = cfg.countdown_speed
+	ship.follower = _follower if autopilot_runs else null
+	director.reset(_run_seed + 7777 * _revive_count, ship.position.z, d, 1)
+	score.on_revive()
+	sensor.clear_tracking()
+	fx.clear_trails()
+	fx.set_ship_visible(true)
+	ship.visual.visible = true
+	input.reset()
+	_protect(3.0, Color(1.0, 0.85, 0.4))
+	ui.show_screen("hud")
+	ui.popup("BACK IN THE RACE!", GameUI.GOLD)
+	Sfx.play("go")
+	cam.snap()
 
 
 func _finish_run() -> void:

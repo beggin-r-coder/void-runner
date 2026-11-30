@@ -25,6 +25,9 @@ func setup(p_profiles: Array, p_materials: GameMaterials) -> void:
 		var kind := k
 		pool.register(StringName("obs_%d" % k), func() -> Node: return ObstacleNode.new(kind), PREWARM[k])
 	pool.register(&"orbs", _make_orbs, 8)
+	for t in 4:
+		var tt := t
+		pool.register(StringName("pu_%d" % t), func() -> Node: return _make_powerup(tt), 1)
 	for kind in 6:
 		var dk := kind
 		pool.register(StringName("dress_%d" % kind), func() -> Node: return _make_dressing(dk), 7)  # 6 active chunks + 1
@@ -109,6 +112,12 @@ func spawn(plan: ChunkPlan, parent: Node3D, rng: RandomNumberGenerator) -> void:
 		for i in mm.visible_instance_count:
 			mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, plan.pickups[i]))
 		plan.orb_mm = omi
+	plan.powerup_node = null
+	if plan.powerup_alive and plan.powerup_type >= 0:
+		var pu := pool.acquire(StringName("pu_%d" % plan.powerup_type)) as Node3D
+		pu.reparent(root, false)
+		pu.position = plan.powerup_pos
+		plan.powerup_node = pu
 	var dress := pool.acquire(StringName("dress_%d" % prof.dresser_kind)) as Node3D
 	dress.reparent(root, false)
 	dress.position = Vector3.ZERO
@@ -126,6 +135,14 @@ func despawn(plan: ChunkPlan) -> void:
 	plan.root.queue_free()
 	plan.root = null
 	plan.orb_mm = null
+
+
+func collect_powerup(plan: ChunkPlan) -> void:
+	plan.powerup_alive = false
+	if plan.powerup_node:
+		plan.powerup_node.reparent(_storage, false)
+		pool.release(plan.powerup_node)
+		plan.powerup_node = null
 
 
 ## Hides orb i of the chunk (zero-scale instance).
@@ -158,6 +175,48 @@ func _make_orbs() -> Node:
 	omi.material_override = mat
 	omi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return omi
+
+
+## Power-up pickup: spinning faceted gem in the type colour, a ring and a
+## soft halo - distinct from the gold energy orbs.
+func _make_powerup(t: int) -> Node:
+	var col := Powerups.color_of(t)
+	var root := PooledVisual.new()
+	var gem := MeshInstance3D.new()
+	var g := SphereMesh.new()
+	g.radius = 0.55
+	g.height = 1.3
+	g.radial_segments = 4
+	g.rings = 2
+	gem.mesh = g
+	var gm := materials.crystal(col, 3.0)
+	gm.albedo_color = col.darkened(0.2)
+	gem.material_override = gm
+	gem.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(gem)
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.95
+	tm.outer_radius = 1.06
+	tm.rings = 24
+	tm.ring_segments = 5
+	ring.mesh = tm
+	ring.material_override = materials.energy(col, 3.0)
+	ring.rotation_degrees = Vector3(90, 0, 0)
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(ring)
+	var halo := MeshInstance3D.new()
+	var hm := SphereMesh.new()
+	hm.radius = 1.35
+	hm.height = 2.7
+	hm.radial_segments = 12
+	hm.rings = 6
+	halo.mesh = hm
+	halo.material_override = materials.energy(col, 0.7)
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(halo)
+	root.spin_node = gem
+	return root
 
 
 func _make_dressing(kind: int) -> Node:

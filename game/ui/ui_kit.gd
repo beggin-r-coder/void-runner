@@ -405,3 +405,96 @@ class RollButton:
 		var txt := "ROLL"
 		var ts := f.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15)
 		draw_string(f, Vector2(c.x - ts.x * 0.5, c.y + r * 0.55), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, col)
+
+
+## Circular countdown ring with text in the middle (revive prompt).
+class CountdownRing:
+	extends Control
+	var frac: float = 1.0
+	var color: Color = UIKit.GOLD
+	var label_text: String = ""
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(150, 150)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_frac(f: float) -> void:
+		frac = f
+		queue_redraw()
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.44
+		draw_arc(c, r, 0.0, TAU, 64, Color(1, 1, 1, 0.12), 10.0, true)
+		draw_arc(c, r, -PI * 0.5, -PI * 0.5 + TAU * frac, 64, color, 10.0, true)
+		var f := UIKit.font(2, 0.5)
+		var ts := f.get_string_size(label_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 40)
+		draw_string(f, Vector2(c.x - ts.x * 0.5, c.y + 14), label_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 40, UIKit.TEXT)
+
+
+## Active power-up badge: two-letter tag in the type colour + draining bar.
+class PowerupBadge:
+	extends Control
+	var tag: String = ""
+	var color: Color = UIKit.CYAN
+	var frac: float = 1.0
+
+	func _init(p_tag: String, p_color: Color) -> void:
+		tag = p_tag
+		color = p_color
+		custom_minimum_size = Vector2(64, 50)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_frac(f: float) -> void:
+		if absf(f - frac) > 0.005:
+			frac = f
+			queue_redraw()
+
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, Vector2(size.x, size.y - 10))
+		draw_colored_polygon(UIKit.chamfer(r, 8.0), Color(0.01, 0.025, 0.05, 0.65))
+		var outline := UIKit.chamfer(r, 8.0)
+		outline.append(outline[0])
+		draw_polyline(outline, color, 2.0, true)
+		var f := UIKit.font(2, 0.6)
+		var ts := f.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 22)
+		draw_string(f, Vector2((size.x - ts.x) * 0.5, r.size.y * 0.5 + 8), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, color)
+		draw_rect(Rect2(Vector2(0, size.y - 6), Vector2(size.x, 4)), Color(1, 1, 1, 0.12))
+		draw_rect(Rect2(Vector2(0, size.y - 6), Vector2(size.x * frac, 4)), color)
+
+
+## Draggable stand-in for a roll button in the controls editor.
+class DragHandle:
+	extends Control
+	signal moved
+	var preview: Control
+	var _dragging: bool = false
+	var _grab: Vector2
+
+	func _init(p_preview: Control) -> void:
+		preview = p_preview
+		preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(preview)
+		mouse_filter = Control.MOUSE_FILTER_STOP
+
+	func set_button_size(px: float) -> void:
+		custom_minimum_size = Vector2(px, px)
+		size = Vector2(px, px)
+		preview.custom_minimum_size = Vector2(px, px)
+		preview.size = Vector2(px, px)
+		preview.queue_redraw()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			_dragging = (event as InputEventMouseButton).pressed
+			_grab = (event as InputEventMouseButton).position
+			accept_event()
+		elif event is InputEventMouseMotion and _dragging:
+			position += (event as InputEventMouseMotion).position - _grab
+			var parent_size := (get_parent() as Control).size
+			position = position.clamp(Vector2.ZERO, parent_size - size)
+			moved.emit()
+			accept_event()
+
+	func _draw() -> void:
+		draw_arc(size * 0.5, size.x * 0.52, 0.0, TAU, 48, Color(UIKit.GOLD, 0.8 if _dragging else 0.4), 2.0, true)

@@ -28,3 +28,11 @@ All flight values live in `game/data/handling_default.tres` (HandlingConfig). Re
 
 Open questions for the playtest: is 1.5 km per world the right pace, and does weather (especially snow) ever hurt hazard readability? does the extra ~50 ms of rise time from smoothing feel floaty, or just fluid? (Tune live with --steer_jerk / --brake_factor.) is the roll cooldown (0.9 s) too generous, and are thumb roll buttons reachable without breaking the steering drag? drag gain (26 m per screen height) on small phones; whether the
 first-run safe opening (4 recovery chunks) is too long; camera height 2.3 m vs. readability.
+
+## 0.2.0 - difficulty and readability pass (player feedback: "Shattered Belt is hard to navigate")
+
+- Density by band 0.5 / 0.68 / 0.85 / 1.0 at 0 / 800 / 2000 / 3600 m (was a steeper ramp); top speed now reached at 6.5 km.
+- Shattered Belt: background asteroid multimeshes 26+26 → 14+14, shards → 5, all placed outside |x| ≥ 16 m / |y| ≥ 11 m, darker, low-contrast deco rock; hazard asteroids brighter (rim 1.1, lighter albedo), ambient 0.85, nebula 0.8.
+- Power-up chance 0.24 per chunk (from chunk 3), always on the certified safe line.
+- Revive: 150 CR base, doubles per use, 2 per run, 5 s decision window, 3 s invulnerability after resuming.
+- Needs on-device feel check: revive cost vs typical credits per run (~300-600), shield duration.

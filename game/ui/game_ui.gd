@@ -12,6 +12,8 @@ signal pause_pressed
 signal resume_pressed
 signal roll_pressed(dir: int)
 signal recalibrate_pressed
+signal revive_pressed
+signal revive_declined
 signal hangar_toggled(open: bool)
 signal livery_selected(id: String)
 signal setting_changed(key: String, value: Variant)
@@ -28,6 +30,18 @@ var pause_panel: Control
 var settings_panel: Control
 var hangar_panel: Control
 var results: Control
+var revive_panel: Control
+var controls_editor: Control
+var _revive_ring: UIKit.CountdownRing
+var _revive_btn: Button
+var _revive_note: Label
+var _pu_row: HBoxContainer
+var _ed_area: Control
+var _ed_left: UIKit.DragHandle
+var _ed_right: UIKit.DragHandle
+var _ed_scale: HSlider
+var _ed_alpha: HSlider
+var _pu_badges: Dictionary = {}
 var flash_rect: ColorRect
 var _dim: ColorRect
 
@@ -109,6 +123,8 @@ func _ready() -> void:
 	_build_settings()
 	_build_hangar()
 	_build_results()
+	_build_revive()
+	_build_controls_editor()
 	show_screen("menu")
 
 
@@ -244,6 +260,16 @@ func _build_hud() -> void:
 	_distance = UIKit.label("0 M", 20, UIKit.TEXT_DIM, 4, 0.2)
 	sb.add_child(_distance)
 	_place(hud, _plate(sb), Control.PRESET_TOP_LEFT)
+	_pu_row = HBoxContainer.new()
+	_pu_row.add_theme_constant_override("separation", 8)
+	_pu_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for t in 4:
+		var b := UIKit.PowerupBadge.new(Powerups.INFO[t]["short"], Powerups.color_of(t))
+		b.visible = false
+		_pu_row.add_child(b)
+		_pu_badges[t] = b
+	_place(hud, _pu_row, Control.PRESET_TOP_LEFT)
+	_pu_row.position.y += 128
 
 	# pause + speed (top right)
 	var tr := HBoxContainer.new()
@@ -326,8 +352,9 @@ func _build_hud() -> void:
 	_roll_r = UIKit.RollButton.new(1)
 	for rb in [_roll_l, _roll_r]:
 		(rb as UIKit.RollButton).triggered.connect(func(d: int) -> void: roll_pressed.emit(d))
-	_place(hud, _roll_l, Control.PRESET_BOTTOM_LEFT)
-	_place(hud, _roll_r, Control.PRESET_BOTTOM_RIGHT)
+	hud.add_child(_roll_l)
+	hud.add_child(_roll_r)
+	hud.resized.connect(apply_roll_layout)
 	buttons["hud:roll_left"] = _roll_l
 	buttons["hud:roll_right"] = _roll_r
 
@@ -340,6 +367,37 @@ func set_hud(score: int, distance: float, speed: float, combo: int, combo_frac: 
 	_pips.set_state(combo, combo_frac)
 	_combo.text = ("COMBO  x%d" % combo) if combo > 0 else "COMBO"
 	_combo_box.modulate.a = 1.0 if combo > 0 else 0.18
+
+
+const ROLL_BASE := 124.0
+
+
+## Places the roll buttons from the saved layout (fractions of the safe area).
+func apply_roll_layout() -> void:
+	if hud == null or _roll_l == null:
+		return
+	var area := hud.size
+	if area.x <= 1.0:
+		return
+	var sc := float(Save.setting("roll_scale"))
+	var px := ROLL_BASE * sc
+	for pair in [[_roll_l, "roll_lx", "roll_ly"], [_roll_r, "roll_rx", "roll_ry"]]:
+		var b: UIKit.RollButton = pair[0]
+		b.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		b.custom_minimum_size = Vector2(px, px)
+		b.size = Vector2(px, px)
+		var c := Vector2(float(Save.setting(pair[1])), float(Save.setting(pair[2]))) * area
+		b.position = (c - b.size * 0.5).clamp(Vector2.ZERO, area - b.size)
+		b.modulate.a = float(Save.setting("roll_alpha"))
+		b.queue_redraw()
+
+
+func set_powerups(fr: Dictionary) -> void:
+	for t in _pu_badges:
+		var b: UIKit.PowerupBadge = _pu_badges[t]
+		b.visible = fr.has(t)
+		if fr.has(t):
+			b.set_frac(float(fr[t]))
 
 
 func set_roll_ready(frac: float) -> void:
@@ -534,7 +592,11 @@ func _build_settings() -> void:
 	_toggles["sfx_volume"] = slider
 	var done := func() -> void:
 		show_screen("pause" if _settings_from_pause else "menu")
-	vb.add_child(_primary(_button("DONE", done, Vector2(460, 64))))
+	var brow := HBoxContainer.new()
+	brow.add_theme_constant_override("separation", 12)
+	brow.add_child(_button("CONTROLS LAYOUT", func() -> void: show_screen("controls"), Vector2(250, 62)))
+	brow.add_child(_primary(_button("DONE", done, Vector2(200, 62))))
+	vb.add_child(brow)
 	panel.add_child(vb)
 	_centered(settings_panel, panel)
 
@@ -686,6 +748,155 @@ func _build_results() -> void:
 	_centered(results, panel)
 
 
+func _build_revive() -> void:
+	_building = "revive"
+	revive_panel = _layer()
+	var panel := UIKit.SciPanel.new(GOLD, 34)
+	var vb := _vbox(12)
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	var t := UIKit.label("SAVE ME?", 46, GOLD, 12, 0.6, Color(GOLD, 0.5))
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(t)
+	var cc := CenterContainer.new()
+	_revive_ring = UIKit.CountdownRing.new()
+	cc.add_child(_revive_ring)
+	vb.add_child(cc)
+	_revive_note = UIKit.label("", 16, UIKit.TEXT_DIM, 4, 0.3)
+	_revive_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(_revive_note)
+	_revive_btn = _primary(_button("REVIVE", func() -> void: revive_pressed.emit(), Vector2(360, 72), "REVIVE"))
+	vb.add_child(_revive_btn)
+	vb.add_child(_button("NO THANKS", func() -> void: revive_declined.emit(), Vector2(360, 58), "NO THANKS"))
+	panel.add_child(vb)
+	_centered(revive_panel, panel)
+
+
+func show_revive(cost: int, credits: int, _timeout: float) -> void:
+	var afford := credits >= cost
+	_revive_ring.label_text = "%s" % _fmt(cost)
+	_revive_ring.color = GOLD if afford else UIKit.TEXT_DIM
+	_revive_ring.set_frac(1.0)
+	_revive_btn.text = ("REVIVE  -  %s CR" % _fmt(cost)) if afford else ("NEED %s CR" % _fmt(cost))
+	_revive_btn.disabled = not afford
+	_revive_note.text = "YOU HAVE %s CREDITS  -  KEEP YOUR SCORE" % _fmt(credits)
+	show_screen("revive")
+
+
+func set_revive_time(f: float) -> void:
+	_revive_ring.set_frac(f)
+
+
+func _build_controls_editor() -> void:
+	_building = "controls"
+	controls_editor = _layer()
+	controls_editor.mouse_filter = Control.MOUSE_FILTER_STOP  # swallow taps behind
+	_ed_area = Control.new()
+	_ed_area.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ed_area.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	controls_editor.add_child(_ed_area)
+	_ed_left = UIKit.DragHandle.new(UIKit.RollButton.new(-1))
+	_ed_right = UIKit.DragHandle.new(UIKit.RollButton.new(1))
+	_ed_area.add_child(_ed_left)
+	_ed_area.add_child(_ed_right)
+	buttons["controls:handle_left"] = _ed_left
+	buttons["controls:handle_right"] = _ed_right
+	var panel := UIKit.SciPanel.new(GOLD, 22)
+	panel.cut = 14.0
+	var vb := _vbox(8)
+	var t := UIKit.label("CONTROLS LAYOUT", 26, UIKit.TEXT, 8, 0.5, Color(GOLD, 0.4))
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(t)
+	var hint := UIKit.label("DRAG THE ROLL BUTTONS WHERE YOUR THUMBS REST", 13, UIKit.TEXT_DIM, 3, 0.2)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vb.add_child(hint)
+	for spec in [["SIZE", 0.7, 1.5], ["OPACITY", 0.3, 1.0]]:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		var l := UIKit.label(spec[0], 15, UIKit.TEXT_DIM, 3, 0.2)
+		l.custom_minimum_size = Vector2(90, 0)
+		row.add_child(l)
+		var sl := HSlider.new()
+		sl.min_value = spec[1]
+		sl.max_value = spec[2]
+		sl.step = 0.05
+		sl.custom_minimum_size = Vector2(240, 36)
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(sl)
+		vb.add_child(row)
+		if spec[0] == "SIZE":
+			_ed_scale = sl
+			sl.value_changed.connect(func(_v: float) -> void: _editor_resize())
+		else:
+			_ed_alpha = sl
+			sl.value_changed.connect(func(v: float) -> void:
+				_ed_left.modulate.a = v
+				_ed_right.modulate.a = v)
+		buttons["controls:" + spec[0].to_lower()] = sl
+	var presets := HBoxContainer.new()
+	presets.add_theme_constant_override("separation", 8)
+	for pr in [["CORNERS", [0.05, 0.9, 0.95, 0.9]], ["BOTH RIGHT", [0.72, 0.9, 0.93, 0.62]], ["BOTH LEFT", [0.07, 0.62, 0.28, 0.9]]]:
+		var vals: Array = pr[1]
+		presets.add_child(_button(pr[0], func() -> void: _editor_set(vals[0], vals[1], vals[2], vals[3]), Vector2(150, 50)))
+	vb.add_child(presets)
+	var act := HBoxContainer.new()
+	act.add_theme_constant_override("separation", 10)
+	act.add_child(_button("RESET", func() -> void:
+		_editor_set(0.05, 0.9, 0.95, 0.9)
+		_ed_scale.value = 1.0
+		_ed_alpha.value = 1.0, Vector2(150, 56)))
+	act.add_child(_button("BACK", func() -> void: show_screen("settings"), Vector2(150, 56)))
+	act.add_child(_primary(_button("SAVE", func() -> void: _editor_save(), Vector2(160, 56))))
+	vb.add_child(act)
+	panel.add_child(vb)
+	_place(controls_editor, panel, Control.PRESET_CENTER_TOP)
+
+
+func _editor_open() -> void:
+	_ed_scale.set_value_no_signal(float(Save.setting("roll_scale")))
+	_ed_alpha.set_value_no_signal(float(Save.setting("roll_alpha")))
+	_ed_left.modulate.a = _ed_alpha.value
+	_ed_right.modulate.a = _ed_alpha.value
+	_editor_resize()
+	_editor_set(float(Save.setting("roll_lx")), float(Save.setting("roll_ly")), float(Save.setting("roll_rx")), float(Save.setting("roll_ry")))
+
+
+func _editor_resize() -> void:
+	var c1 := _ed_left.position + _ed_left.size * 0.5
+	var c2 := _ed_right.position + _ed_right.size * 0.5
+	var px := ROLL_BASE * _ed_scale.value
+	_ed_left.set_button_size(px)
+	_ed_right.set_button_size(px)
+	_ed_left.position = (c1 - _ed_left.size * 0.5).clamp(Vector2.ZERO, _ed_area.size - _ed_left.size)
+	_ed_right.position = (c2 - _ed_right.size * 0.5).clamp(Vector2.ZERO, _ed_area.size - _ed_right.size)
+
+
+func _editor_set(lx: float, ly: float, rx: float, ry: float) -> void:
+	var a := _ed_area.size
+	_ed_left.position = (Vector2(lx, ly) * a - _ed_left.size * 0.5).clamp(Vector2.ZERO, a - _ed_left.size)
+	_ed_right.position = (Vector2(rx, ry) * a - _ed_right.size * 0.5).clamp(Vector2.ZERO, a - _ed_right.size)
+
+
+## Saved centre of a handle as a fraction of the safe area.
+func editor_fraction(h: Control) -> Vector2:
+	return (h.position + h.size * 0.5) / _ed_area.size
+
+
+func _editor_save() -> void:
+	var l := editor_fraction(_ed_left)
+	var r := editor_fraction(_ed_right)
+	var st: Dictionary = Save.data["settings"]
+	st["roll_lx"] = l.x
+	st["roll_ly"] = l.y
+	st["roll_rx"] = r.x
+	st["roll_ry"] = r.y
+	st["roll_scale"] = _ed_scale.value
+	st["roll_alpha"] = _ed_alpha.value
+	Save.commit()
+	Sfx.play("chime")
+	apply_roll_layout()
+	show_screen("settings")
+
+
 func show_results(score: int, distance: float, near_misses: int, credits: int, reason: String, new_best: bool, best: int) -> void:
 	_res_reason.text = reason.to_upper()
 	_res_best.text = "NEW PERSONAL BEST" if new_best else "BEST  %s" % _fmt(best)
@@ -709,18 +920,24 @@ func show_screen(screen_name: String) -> void:
 	settings_panel.visible = screen_name == "settings"
 	hangar_panel.visible = screen_name == "hangar"
 	results.visible = screen_name == "results"
-	_dim.visible = screen_name in ["pause", "settings", "results"]
+	revive_panel.visible = screen_name == "revive"
+	controls_editor.visible = screen_name == "controls"
+	if screen_name == "hud" or screen_name == "pause":
+		apply_roll_layout()
+	_dim.visible = screen_name in ["pause", "settings", "results", "revive"]
 	if screen_name == "hangar":
 		_hangar_index = maxi(ShipBuilder.ORDER.find(Save.data["livery"]), 0)
 		refresh_hangar()
 	if screen_name == "settings" or screen_name == "pause":
 		sync_settings(Save.data["settings"])
+	if screen_name == "controls":
+		_editor_open.call_deferred()
 	if screen_name != "hud":
 		_countdown.text = ""
 	if (prev == "hangar") != (screen_name == "hangar"):
 		hangar_toggled.emit(screen_name == "hangar")
 	# entrance animation
-	var layer: Control = {"menu": menu, "hud": hud, "pause": pause_panel, "settings": settings_panel, "hangar": hangar_panel, "results": results}.get(screen_name)
+	var layer: Control = {"menu": menu, "hud": hud, "pause": pause_panel, "settings": settings_panel, "hangar": hangar_panel, "results": results, "revive": revive_panel, "controls": controls_editor}.get(screen_name)
 	if layer and prev != screen_name and not (prev == "pause" and screen_name == "hud"):
 		layer.modulate.a = 0.0
 		var tw := create_tween()
@@ -745,6 +962,8 @@ func _back() -> void:
 		resume_pressed.emit()
 	elif hud.visible:
 		pause_pressed.emit()
+	elif controls_editor.visible:
+		show_screen("settings")
 	elif settings_panel.visible or hangar_panel.visible:
 		show_screen("pause" if settings_panel.visible and _settings_from_pause else "menu")
 	get_viewport().set_input_as_handled()

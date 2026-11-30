@@ -271,6 +271,7 @@ func _plan_next_impl() -> ChunkPlan:
 		_route_cell = grid.cell_index(Vector2(last.x, last.y))
 	plan.start_distance = _next_distance
 	_place_pickups(plan, seeds.stream("pickup"))
+	_place_powerup(plan, seeds.stream("powerup"))
 	_exit_mask = result["exit"]
 	if not def.is_recovery:
 		_pressure += def.length
@@ -304,6 +305,27 @@ func _smooth_route(path: PackedVector3Array, obstacles: Array) -> PackedVector3A
 					out[k] = cand
 					break
 	return out
+
+
+## Roughly one power-up every 4-5 chunks, on the certified route (never a
+## trap), away from the orb line, never in the opening chunks of a run.
+var powerup_chance: float = 0.24
+
+
+func _place_powerup(plan: ChunkPlan, rng: RandomNumberGenerator) -> void:
+	var roll := rng.randf()
+	var kind := rng.randi_range(0, 3)
+	var where := rng.randf_range(0.35, 0.75)
+	if plan.index < 3 or roll > powerup_chance or plan.safe_path.size() < 12:
+		return
+	var k := clampi(int(where * plan.safe_path.size()), 0, plan.safe_path.size() - 1)
+	var pos := plan.safe_path[k]
+	for p in plan.pickups:
+		if p.distance_to(pos) < 4.0:
+			return
+	plan.powerup_type = kind
+	plan.powerup_pos = pos
+	plan.powerup_alive = true
 
 
 ## Energy lines follow the certified route so they also teach safe lines.

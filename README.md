@@ -51,6 +51,10 @@ DashPanda Studios · Android · Godot 4.7.2 (pinned) · typed GDScript · landsc
 | Versioned atomic save + backup recovery + reward ledger, 3 liveries (equal collision size) | ✅ tested |
 | Settings: reduced motion, invert Y, quality preset (Low/High), haptics, effects volume | ✅ |
 | Procedural audio placeholders (engine/wind layers, whoosh, boom, chimes, countdown) | ✅ |
+| Power-ups (on the safe line from chunk 3, ~1 per 4 chunks): **Shield** 14 s (absorbs one hit), **Magnet** 10 s (pulls orbs from 12 m), **Time Warp** 7 s (×0.7 speed), **Double** 10 s (×2 score); HUD badges with drain bars | ✅ autotest stage `powerups` |
+| "SAVE ME?" revive after a crash: 5 s countdown ring, costs 150 CR then doubles (max 2 per run), keeps distance/score, rebuilds a fresh safe corridor ahead and gives 3 s of invulnerability | ✅ autotest stage `revive`, flow smoke |
+| Custom roll-button layout: Settings → CONTROLS LAYOUT, drag each button, size + opacity sliders, presets (Corners / Both right / Both left), reset | ✅ autotest stage `controls` |
+| Difficulty curve: gentler density ramp (0.5 → 1.0 across 0 / 0.8 / 2.0 / 3.6 km), top speed reached at 6.5 km; Shattered Belt decluttered (fewer, darker background rocks pushed outside the flight lane, readable hazard asteroids) | ✅ bot survival + 10-run soak |
 | Ads / billing / consent / telemetry | ⛔ excluded from prototype (per guide) |
 
 Everything visual is generated at runtime – procedural meshes (ship, rocks, asteroids, canyon walls,

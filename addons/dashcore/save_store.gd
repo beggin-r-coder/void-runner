@@ -28,6 +28,13 @@ const DEFAULTS := {
 		"haptics": true,
 		"tilt": false,
 		"tilt_sensitivity": 0.5,
+		# roll-button layout: centres as fractions of the safe area, size, opacity
+		"roll_lx": 0.05,
+		"roll_ly": 0.9,
+		"roll_rx": 0.95,
+		"roll_ry": 0.9,
+		"roll_scale": 1.0,
+		"roll_alpha": 1.0,
 	},
 }
 

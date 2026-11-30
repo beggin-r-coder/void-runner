@@ -3,7 +3,7 @@ extends RefCounted
 ## DashCore: one base seed fans out into independent RNG streams so that a
 ## cosmetic change never alters gameplay (route / hazard layouts).
 
-const STREAMS: Array[String] = ["route", "hazard", "pickup", "cosmetic"]
+const STREAMS: Array[String] = ["route", "hazard", "pickup", "cosmetic", "powerup"]
 
 var base_seed: int = 0
 var generator_version: int = 1

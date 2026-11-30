@@ -1,7 +1,7 @@
 extends SceneTree
 ## Drives the real main scene through the player flow with simulated touch:
 ## first-run tutorial -> drag steering -> RUNNING -> focus-loss pause ->
-## resume (held touch cleared) -> crash -> RESULTS -> retry -> COUNTDOWN.
+## resume (held touch cleared) -> crash -> SAVE ME (declined) -> RESULTS -> retry -> COUNTDOWN.
 ## Run: godot --headless --path . --script res://tests/flow_smoke.gd
 
 var failures: int = 0
@@ -59,7 +59,10 @@ func _initialize() -> void:
 	while main.session.state == RunSession.State.CRASHED and t < 140.0:
 		await process_frame
 		t += 1.0 / 60.0
-	check(main.session.state == RunSession.State.RESULTS and main.ui.results.visible, "crash leads to RESULTS screen")
+	check(main.session.state == RunSession.State.REVIVE_PENDING and main.ui.revive_panel.visible, "crash offers SAVE ME revive")
+	main._decline_revive()
+	await _frames(2)
+	check(main.session.state == RunSession.State.RESULTS and main.ui.results.visible, "declining revive leads to RESULTS screen")
 	check(str(main._crash_reason).begins_with("You clipped"), "failure reason shown: '%s'" % main._crash_reason)
 	check(int(save.data["total_runs"]) == 1 and bool(save.data["tutorial_done"]), "run saved, tutorial marked done")
 	var credits := int(save.data["credits"])

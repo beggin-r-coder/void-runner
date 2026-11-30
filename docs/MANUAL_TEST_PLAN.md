@@ -16,3 +16,11 @@ every screen renders. It runs on software rendering with no speakers and no fing
 | **Lifecycle** | Focus-loss is simulated | Home button, incoming call, screen lock, notification shade mid-run → paused, no stuck steering on resume. Android back button → pause/resume, never quits mid-run |
 | **Readability outdoors / small screens** | Screenshots are viewed on a monitor | HUD and popups legible in sunlight and on the smallest supported phone; 48 dp touch targets comfortable |
 | **Motion comfort** | — | Speed streaks, FOV kick, chromatic edge blur: anyone queasy? Does Reduced motion fix it? |
+
+## 0.2.0 additions (on device)
+
+- [ ] Settings → CONTROLS LAYOUT: drag both roll buttons, change size/opacity, SAVE; start a run and confirm the buttons sit where you put them and don't clash with your steering thumb. Try each preset and RESET.
+- [ ] Pick up each power-up (blue shield, red magnet, green time warp, violet x2); HUD badge appears and drains; shield absorbs one crash with a flash.
+- [ ] Crash with ≥150 CR: SAVE ME offer, tap REVIVE, run continues from the same distance with a clear lane and a brief shield; second offer costs 300; third crash goes straight to results.
+- [ ] Crash with <150 CR: button reads NEED … CR, countdown expires or NO THANKS → results.
+- [ ] Shattered Belt (1.5-3 km): lane readable at full speed; difficulty feels fair through 4 km.

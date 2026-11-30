@@ -134,6 +134,9 @@ func _build_theme(index: int, p: ThemeProfile) -> Dictionary:
 			d["crystal"] = crystal(p.accent, 3.0)
 		1:  # asteroid field
 			var ast := rock(p, true, 0.8, 0.12)
+			ast.set_shader_parameter("rim_strength", 1.1)  # hazards pop against the field
+			ast.set_shader_parameter("color_a", Color(0.42, 0.43, 0.5))
+			ast.set_shader_parameter("color_b", Color(0.72, 0.73, 0.8))
 			var hull := ruin(p, true, Color(1.0, 0.55, 0.2), 0.15, 0.2)
 			var ice := rock(p, true, 1.0, 0.09)
 			ice.set_shader_parameter("color_a", Color(0.35, 0.5, 0.62))
@@ -141,8 +144,15 @@ func _build_theme(index: int, p: ThemeProfile) -> Dictionary:
 			ice.set_shader_parameter("color_c", Color(0.15, 0.22, 0.32))
 			ice.set_shader_parameter("roughness_v", 0.25)
 			ice.set_shader_parameter("metallic_v", 0.2)
+			ice.set_shader_parameter("rim_strength", 0.9)
 			d["hazard"] = [hull, ast, ice, hull]
-			d["deco_rock"] = rock(p, false, 0.15, 0.05)
+			# background rocks: darker, no glowing veins, so they never read as hazards
+			var bg := rock(p, false, 0.0, 0.05)
+			bg.set_shader_parameter("color_a", p.rock_a.darkened(0.45))
+			bg.set_shader_parameter("color_b", p.rock_b.darkened(0.5))
+			bg.set_shader_parameter("color_c", p.rock_c.darkened(0.4))
+			bg.set_shader_parameter("roughness_v", 0.95)
+			d["deco_rock"] = bg
 			d["crystal"] = crystal(p.accent, 3.5)
 		3:  # ice moon
 			var ice := rock(p, true, 0.45, 0.06)

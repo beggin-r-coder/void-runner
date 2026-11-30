@@ -36,7 +36,7 @@ extends Resource
 @export_group("Speed")
 @export var base_speed: float = 35.0
 @export var max_speed: float = 65.0
-@export var speed_ramp_distance: float = 5000.0
+@export var speed_ramp_distance: float = 6500.0
 @export var countdown_speed: float = 28.0
 @export var attract_speed: float = 32.0
 
