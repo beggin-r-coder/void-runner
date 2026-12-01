@@ -1,0 +1,4 @@
+# Upload this file as https://YOUR-DEVELOPER-WEBSITE/app-ads.txt
+# (the website listed in your Play Store listing). Replace pub-XXXXXXXXXXXXXXXX
+# with your AdMob publisher ID (AdMob > Settings > Account information).
+google.com, pub-XXXXXXXXXXXXXXXX, DIRECT, f08c47fec0942fa0

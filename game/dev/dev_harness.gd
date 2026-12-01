@@ -89,6 +89,8 @@ func setup(p_game: Node) -> void:
 			game.cfg.set(key, float(flags[key]))
 	if flags.has("tilt"):
 		Save.data["settings"]["tilt"] = true
+	if flags.has("fake-ads"):
+		Ads.simulate = true
 	if flags.has("fake-tilt"):
 		var pr := str(flags["fake-tilt"]).split(",")
 		game.tilt.override_gravity = TiltInput.simulated_gravity(float(pr[0]), float(pr[1]) if pr.size() > 1 else 0.0)
@@ -133,7 +135,7 @@ func _build_stages() -> void:
 	STAGES.assign(["boot", "launch", "steer", "roll", "running", "band1", "pause", "powerups"])
 	for m in _milestones:
 		STAGES.append(m[0])
-	STAGES.append_array(["movers", "wormhole", "events", "crash", "revive", "results", "hangar", "settings", "controls", "retry", "tilt"])
+	STAGES.append_array(["movers", "wormhole", "events", "crash", "revive", "results", "ads", "hangar", "settings", "controls", "retry", "tilt"])
 	_until = STAGES.size() - 1
 
 
@@ -283,6 +285,9 @@ func status(stage: int, ok: bool, note: String = "") -> void:
 
 
 func _shot(path: String) -> void:
+	if flags.has("no-ui"):  # store art: world + ship only
+		game.ui.visible = false
+		await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	var img := game.get_viewport().get_texture().get_image()
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
@@ -467,6 +472,8 @@ func _autotest() -> void:
 	status(_si("results"), at_results and ui.results.visible and int(Save.data["credits"]) == credits_before + earned, "earned=%d" % earned)
 	if await _stop_if_until(_si("results")): return
 
+	await _ads_stage()
+	if await _stop_if_until(_si("ads")): return
 	await click(ui.buttons["results:MENU"])
 	await click(ui.buttons["menu:HANGAR"])
 	await click(ui.buttons["hangar:>"])
@@ -730,6 +737,61 @@ func _powerup_stage() -> void:
 
 ## Spawned moving hazards follow their spec (collider too), lasers blink, and
 ## the autopilot flies a forced run of moving-hazard chunks with collisions on.
+## Ads with the simulated backend: double credits on results (real click),
+## a watched-ad revive in a fresh run, and the interstitial frequency rules.
+func _ads_stage() -> void:
+	var g := game
+	var ui: GameUI = g.ui
+	var notes: PackedStringArray = []
+	Ads.simulate = true
+	# 1. double credits (offer appears once an ad is ready)
+	ui.set_double_offer(g._last_credits > 0 and Ads.is_rewarded_ready())
+	var c0 := int(Save.data["credits"])
+	var earned: int = g._last_credits
+	var offered: bool = ui.buttons["results:DOUBLE"].visible
+	await _wait(func() -> bool: return false, 1.5)  # results screen transition
+	await click(ui.buttons["results:DOUBLE"])
+	await _wait(func() -> bool: return g._doubled, 3.0)
+	var doubled: bool = g._doubled and int(Save.data["credits"]) == c0 + earned
+	await click(ui.buttons["results:DOUBLE"])  # disabled now: nothing more
+	await _frames(20)
+	doubled = doubled and int(Save.data["credits"]) == c0 + earned
+	notes.append("double offered=%s +%d credited=%s" % [offered, earned, doubled])
+	# 2. ad revive: new run, crash, watch the ad, back in the run; offered once
+	await click(ui.buttons["results:RETRY"])
+	await _wait(func() -> bool: return g.session.state == RunSession.State.RUNNING, 10.0)
+	await _wait(func() -> bool: return false, 1.0)
+	g.ship.invulnerable = false
+	_crash_into_nearest()
+	await _wait(func() -> bool: return g.session.state == RunSession.State.REVIVE_PENDING, 10.0)
+	var ad_btn: Button = ui.buttons["revive:WATCH AD"]
+	var shown: bool = ad_btn.visible
+	await click(ad_btn)
+	var revived := await _wait(func() -> bool: return g.session.state == RunSession.State.RUNNING, 5.0)
+	await _wait(func() -> bool: return g._protect_t <= 0.0, 5.0)
+	g.ship.invulnerable = false
+	_crash_into_nearest()
+	await _wait(func() -> bool: return g.session.state == RunSession.State.REVIVE_PENDING, 10.0)
+	var once: bool = not ui.buttons["revive:WATCH AD"].visible
+	await click(ui.buttons["revive:NO THANKS"])
+	await _wait(func() -> bool: return g.session.state == RunSession.State.RESULTS, 5.0)
+	notes.append("ad_revive shown=%s revived=%s once_per_run=%s" % [shown, revived, once])
+	# 3. interstitial rules: grace runs, every N runs, then shown and resolved
+	Ads._last_inter_ms = -1000000
+	Ads._last_rewarded_ms = -1000000
+	Ads._runs_since_inter = 0
+	var grace: bool = not Ads.run_finished_maybe_interstitial(1)
+	var spaced: bool = not Ads.run_finished_maybe_interstitial(10)
+	var got := [false]
+	Ads.interstitial_finished.connect(func() -> void: got[0] = true, CONNECT_ONE_SHOT)
+	var third: bool = Ads.run_finished_maybe_interstitial(10)
+	await _wait(func() -> bool: return got[0], 3.0)
+	var gap: bool = not Ads.run_finished_maybe_interstitial(10) and not Ads.run_finished_maybe_interstitial(10) and not Ads.run_finished_maybe_interstitial(10)
+	notes.append("interstitial grace=%s spaced=%s shown_3rd=%s closed=%s min_gap=%s" % [grace, spaced, third, got[0], gap])
+	Ads.simulate = false
+	status(_si("ads"), offered and doubled and shown and revived and once and grace and spaced and third and got[0] and gap and g.session.state == RunSession.State.RESULTS, "  ".join(notes))
+
+
 func _movers_stage() -> void:
 	var g := game
 	var notes: PackedStringArray = []
@@ -857,6 +919,30 @@ func _single_state() -> void:
 			g.ui.show_screen(st)
 			if st == "controls":
 				await _frames(3)
+		"icon":
+			# store icon: hero 3/4 rear view of the ship, close up
+			g._start_run()
+			if flags.has("in-wormhole"):
+				g.director.portal_first = Vector2(60.0, 60.0)
+			if d > 0.0 or flags.has("in-wormhole"):
+				_warp_to(maxf(d, 1200.0))
+			await _wait(func() -> bool: return g.session.is_live() and g.session.state != RunSession.State.COUNTDOWN, 10.0)
+			if flags.has("in-wormhole"):
+				await _wait(func() -> bool: return g._in_bonus and g._wh_w >= 1.0, 20.0)
+				await _wait(func() -> bool: return false, 0.8)
+			else:
+				await _wait(func() -> bool: return false, 2.0)
+			g.ship.follower = null
+			g.ship.target = Vector2(g.ship.position.x, g.ship.position.y)
+			var c := Camera3D.new()
+			c.fov = float(flags.get("fov", "38"))
+			g.ship.add_child(c)
+			var off := str(flags.get("cam", "-2.6,1.5,4.2")).split(",")
+			c.position = Vector3(float(off[0]), float(off[1]), float(off[2]))
+			var lk := str(flags.get("look", "0,0.1,-1.4")).split(",")
+			c.look_at(g.ship.global_position + Vector3(float(lk[0]), float(lk[1]), float(lk[2])), Vector3.UP)
+			c.current = true
+			await _frames(3)
 		"lasers", "doors", "pendulums", "drift", "portal", "wormhole", "flare", "meteors", "blackout":
 			await _hazard_shot(st, d)
 		"tutorial", "countdown", "hud", "pause", "results", "roll", "bank", "revive", "powerups", "pickup":
@@ -906,7 +992,7 @@ func _single_state() -> void:
 				for t in [Powerups.Type.SHIELD, Powerups.Type.MAGNET, Powerups.Type.DOUBLE]:
 					g.activate_powerup(t)
 				await _wait(func() -> bool: return false, 1.5)
-	if st not in ["roll", "bank", "lasers", "doors", "pendulums", "drift", "portal", "flare", "meteors", "blackout", "wormhole"]:
+	if st not in ["icon", "roll", "bank", "lasers", "doors", "pendulums", "drift", "portal", "flare", "meteors", "blackout", "wormhole"]:
 		await _frames(20)
 	if flags.has("shot"):
 		await _shot(str(flags["shot"]))

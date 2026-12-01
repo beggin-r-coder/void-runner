@@ -11,3 +11,9 @@ builds/
 *.jks
 # Captures
 captures/
+
+# Android Gradle build template (reinstalled by tools/build_aab.sh)
+android/
+tools/android_plugin/build/
+tools/android_plugin/.gradle/
+tools/android_plugin/local.properties

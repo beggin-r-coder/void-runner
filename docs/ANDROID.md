@@ -11,8 +11,13 @@
 6. For store builds: Gradle build + AAB, confirm target API ≥ 36, test the signed AAB through a Play
    testing track (guide p.11).
 
-One-command release build: `tools/build_apk.sh` (see the header for the required environment
-variables). Build 0.1.0 was exported and verified this way.
+One-command release build: `tools/build_release.sh` (see the header for the required environment
+variables). Since 1.0.0 this is a **Gradle** build (needed for the AdMob plugin and for the AAB that
+Play requires): it installs Godot's Android build template into `android/` (git-ignored), builds the
+VoidAds plugin AAR if missing (`tools/build_ads_plugin.sh`), then exports
+`builds/VoidRunner-<version>.aab` (preset "Android") and `.apk` (preset "Android APK").
+The first build downloads Gradle and the Google Mobile Ads SDK; Maven Central sometimes answers
+HTTP 429 (rate limit) - the script retries. Store launch steps: `docs/PLAY_STORE.md`.
 
 Sideload: copy the APK to the phone and open it (allow "install unknown apps" for your file
 manager), or `adb install -r VoidRunner-0.1.0.apk`.

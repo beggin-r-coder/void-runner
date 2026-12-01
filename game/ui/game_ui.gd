@@ -14,6 +14,9 @@ signal roll_pressed(dir: int)
 signal recalibrate_pressed
 signal revive_pressed
 signal revive_declined
+signal revive_ad_pressed
+signal double_ad_pressed
+signal privacy_pressed
 signal hangar_toggled(open: bool)
 signal livery_selected(id: String)
 signal setting_changed(key: String, value: Variant)
@@ -35,6 +38,9 @@ var controls_editor: Control
 var _revive_ring: UIKit.CountdownRing
 var _revive_btn: Button
 var _revive_note: Label
+var _revive_ad_btn: Button
+var _double_btn: Button
+var _privacy_btn: Button
 var _pu_row: HBoxContainer
 var _ed_area: Control
 var _ed_left: UIKit.DragHandle
@@ -598,6 +604,9 @@ func _build_settings() -> void:
 	var brow := HBoxContainer.new()
 	brow.add_theme_constant_override("separation", 12)
 	brow.add_child(_button("CONTROLS LAYOUT", func() -> void: show_screen("controls"), Vector2(250, 62)))
+	# shown only where the consent rules require a way to change ad choices
+	_privacy_btn = _button("PRIVACY", func() -> void: privacy_pressed.emit(), Vector2(150, 62))
+	brow.add_child(_privacy_btn)
 	brow.add_child(_primary(_button("DONE", done, Vector2(200, 62))))
 	vb.add_child(brow)
 	panel.add_child(vb)
@@ -747,8 +756,24 @@ func _build_results() -> void:
 	row.add_child(retry)
 	row.add_child(_button("MENU", func() -> void: menu_pressed.emit(), Vector2(200, 74)))
 	vb.add_child(row)
+	_double_btn = _button("WATCH AD  -  DOUBLE CREDITS", func() -> void: double_ad_pressed.emit(), Vector2(516, 56), "DOUBLE")
+	_double_btn.add_theme_color_override("font_color", GOLD)
+	vb.add_child(_double_btn)
 	panel.add_child(vb)
 	_centered(results, panel)
+
+
+## Rewarded "double credits" offer on the results screen.
+func set_double_offer(visible_offer: bool, credits: int = 0, done: bool = false) -> void:
+	_double_btn.visible = visible_offer or done
+	_double_btn.disabled = done
+	_double_btn.text = ("CREDITS DOUBLED  +%d" % credits) if done else "WATCH AD  -  DOUBLE CREDITS"
+	if done:
+		(_res_cells["credits"] as Label).text = "+%d" % (credits * 2)
+
+
+func set_revive_ad_busy() -> void:
+	_revive_ad_btn.disabled = true
 
 
 func _build_revive() -> void:
@@ -769,12 +794,16 @@ func _build_revive() -> void:
 	vb.add_child(_revive_note)
 	_revive_btn = _primary(_button("REVIVE", func() -> void: revive_pressed.emit(), Vector2(360, 72), "REVIVE"))
 	vb.add_child(_revive_btn)
+	_revive_ad_btn = _button("WATCH AD  -  FREE REVIVE", func() -> void: revive_ad_pressed.emit(), Vector2(360, 62), "WATCH AD")
+	vb.add_child(_revive_ad_btn)
 	vb.add_child(_button("NO THANKS", func() -> void: revive_declined.emit(), Vector2(360, 58), "NO THANKS"))
 	panel.add_child(vb)
 	_centered(revive_panel, panel)
 
 
-func show_revive(cost: int, credits: int, _timeout: float) -> void:
+func show_revive(cost: int, credits: int, _timeout: float, ad_offer: bool = false) -> void:
+	_revive_ad_btn.visible = ad_offer
+	_revive_ad_btn.disabled = false
 	var afford := credits >= cost
 	_revive_ring.label_text = "%s" % _fmt(cost)
 	_revive_ring.color = GOLD if afford else UIKit.TEXT_DIM
@@ -933,6 +962,8 @@ func show_screen(screen_name: String) -> void:
 		refresh_hangar()
 	if screen_name == "settings" or screen_name == "pause":
 		sync_settings(Save.data["settings"])
+	if screen_name == "settings":
+		_privacy_btn.visible = Ads.privacy_options_required() or AdsConfig.PRIVACY_POLICY_URL != ""
 	if screen_name == "controls":
 		_editor_open.call_deferred()
 	if screen_name != "hud":

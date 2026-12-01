@@ -32,3 +32,4 @@ performance – that requires the device matrix.
 | 0.1.2 (code 3) | 2026-11-29 | 26.9 MB | same test release key | apksigner v2+v3 OK; energy orbs visible again (pool show-on-reuse fix) |
 | 0.2.0 (code 4) | 2026-11-30 | 26.9 MB | same test release key | apksigner v2+v3 OK; power-ups, SAVE ME revive, custom roll-button layout, gentler difficulty, decluttered Shattered Belt |
 | 0.3.0 (code 5) | 2026-12-01 | ~27 MB | same test release key | apksigner v2+v3 OK; moving hazards (lasers, blast doors, pendulums, drifting rocks), wormhole bonus zones, world events (flare, meteors, blackout); generator v2 |
+| 1.0.0 (code 6) | 2026-12-01 | AAB 31 MB / APK 85 MB (uncompressed native lib) | same key (= Play upload key) | Gradle build; AAB jarsigner OK, APK apksigner OK; AdMob rewarded + interstitial with UMP consent (Google test IDs); launcher icons; store assets |

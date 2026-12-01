@@ -12,7 +12,7 @@ config_version=5
 
 config/name="Void Runner"
 config/description="High-speed immersive spaceship flying through alien planets, asteroid fields and abandoned civilizations."
-config/version="0.3.0"
+config/version="1.0.0"
 run/main_scene="res://game/scenes/main.tscn"
 config/quit_on_go_back=false
 config/features=PackedStringArray("4.7", "Mobile")
@@ -23,6 +23,7 @@ config/icon="res://icon.svg"
 
 Save="*res://addons/dashcore/save_store.gd"
 Sfx="*res://addons/dashcore/audio_synth.gd"
+Ads="*res://game/services/ad_service.gd"
 
 [display]
 
@@ -50,3 +51,7 @@ renderer/rendering_method="mobile"
 textures/vram_compression/import_etc2_astc=true
 lights_and_shadows/directional_shadow/size=2048
 environment/defaults/default_clear_color=Color(0.02, 0.02, 0.05, 1)
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/void_ads/plugin.cfg")

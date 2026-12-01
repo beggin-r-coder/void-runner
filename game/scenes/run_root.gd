@@ -40,6 +40,10 @@ var revive_base_cost: int = 150
 var revive_timeout: float = 5.0
 var revives_per_run: int = 2
 var _revive_count: int = 0
+var _ad_revives: int = 0
+var _last_credits: int = 0
+var _doubled: bool = false
+var _inter_checked: bool = true
 var _revive_t: float = 0.0
 var _protect_t: float = 0.0
 var _shield_bubble: MeshInstance3D
@@ -275,8 +279,16 @@ func _build_ui() -> void:
 	ui = GameUI.new()
 	ui_layer.add_child(ui)
 	ui.launch_pressed.connect(_start_run)
-	ui.retry_pressed.connect(_start_run)
-	ui.menu_pressed.connect(_go_menu)
+	ui.retry_pressed.connect(func() -> void: _leave_results(_start_run))
+	ui.menu_pressed.connect(func() -> void: _leave_results(_go_menu))
+	ui.revive_ad_pressed.connect(_revive_with_ad)
+	ui.double_ad_pressed.connect(_double_with_ad)
+	ui.privacy_pressed.connect(func() -> void:
+		if Ads.privacy_options_required():
+			Ads.show_privacy_options()  # change ad consent (UMP form)
+		elif AdsConfig.PRIVACY_POLICY_URL != "":
+			OS.shell_open(AdsConfig.PRIVACY_POLICY_URL))
+	Ads.rewarded_finished.connect(_on_rewarded_finished)
 	ui.pause_pressed.connect(_pause)
 	ui.resume_pressed.connect(_resume)
 	ui.setting_changed.connect(_on_setting_changed)
@@ -526,6 +538,7 @@ func _reset_world(seed_value: int, start_distance: float = 0.0, opening: int = 2
 	hazard_time = 0.0
 	_clear_zones()
 	_revive_count = 0
+	_ad_revives = 0
 	_protect_t = 0.0
 	if _shield_bubble:
 		_shield_bubble.visible = false
@@ -628,8 +641,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("roll_right"):
 		_try_roll(1)
 	elif event.is_action_pressed("launch"):
-		if session.state == RunSession.State.MENU or session.state == RunSession.State.RESULTS:
+		if session.state == RunSession.State.MENU:
 			_start_run()
+		elif session.state == RunSession.State.RESULTS:
+			_leave_results(_start_run)
 
 
 # --- per-frame gameplay ---------------------------------------------------------------
@@ -935,10 +950,16 @@ func _offer_revive() -> void:
 		_finish_run()
 		return
 	_revive_t = revive_timeout
-	ui.show_revive(revive_cost(), int(Save.data["credits"]), revive_timeout)
+	ui.show_revive(revive_cost(), int(Save.data["credits"]), revive_timeout, _ad_revive_offer())
+
+
+func _ad_revive_offer() -> bool:
+	return _ad_revives < AdsConfig.AD_REVIVES_PER_RUN and Ads.is_rewarded_ready()
 
 
 func _revive_pending_step(delta: float) -> void:
+	if Ads.showing:
+		return  # the clock stops while an ad plays
 	_revive_t -= delta / maxf(Engine.time_scale, 0.001) * time_base
 	ui.set_revive_time(clampf(_revive_t / revive_timeout, 0.0, 1.0))
 	if _revive_t <= 0.0:
@@ -954,6 +975,53 @@ func _accept_revive() -> void:
 	_revive_count += 1
 	session.transition(RunSession.State.RUNNING)
 	_revive()
+
+
+func _revive_with_ad() -> void:
+	if session.state != RunSession.State.REVIVE_PENDING or not _ad_revive_offer():
+		return
+	if Ads.show_rewarded("revive"):
+		ui.set_revive_ad_busy()
+
+
+func _double_with_ad() -> void:
+	if session.state != RunSession.State.RESULTS or _doubled or _last_credits <= 0:
+		return
+	Ads.show_rewarded("double")
+
+
+func _on_rewarded_finished(placement: String, earned: bool) -> void:
+	match placement:
+		"revive":
+			if session.state != RunSession.State.REVIVE_PENDING:
+				return
+			if earned:
+				_ad_revives += 1
+				_revive_count += 1
+				session.transition(RunSession.State.RUNNING)
+				_revive()
+			else:
+				# closed early: no revive, but a few seconds to choose again
+				_revive_t = maxf(_revive_t, 3.0)
+				ui.show_revive(revive_cost(), int(Save.data["credits"]), revive_timeout, _ad_revive_offer())
+		"double":
+			if earned and not _doubled and session.state == RunSession.State.RESULTS:
+				if Save.grant_reward("run:%d:%d:ad2x" % [_run_seed, session.run_id], _last_credits):
+					_doubled = true
+					reward_earned.emit(session.run_id, _last_credits)
+					ui.set_double_offer(false, _last_credits, true)
+					Sfx.play("chime", 0.7)
+
+
+## Leaving the results screen: occasionally an interstitial first (rules in
+## AdsConfig: never in the first runs, every few runs, minimum gap).
+func _leave_results(next: Callable) -> void:
+	if session.state == RunSession.State.RESULTS and not _inter_checked:
+		_inter_checked = true
+		if Ads.run_finished_maybe_interstitial(int(Save.data["total_runs"])):
+			Ads.interstitial_finished.connect(next, CONNECT_ONE_SHOT)
+			return
+	next.call()
 
 
 func _decline_revive() -> void:
@@ -999,6 +1067,10 @@ func _finish_run() -> void:
 		reward_earned.emit(session.run_id, credits)
 	session.transition(RunSession.State.RESULTS)
 	ui.show_results(s, score.distance, score.near_miss_count, credits, _crash_reason, new_best, int(Save.data["best_score"]))
+	_last_credits = credits
+	_doubled = false
+	_inter_checked = false
+	ui.set_double_offer(credits > 0 and Ads.is_rewarded_ready())
 
 
 func _shift_origin(dz: float) -> void:
