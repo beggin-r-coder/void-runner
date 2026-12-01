@@ -24,3 +24,11 @@ every screen renders. It runs on software rendering with no speakers and no fing
 - [ ] Crash with ≥150 CR: SAVE ME offer, tap REVIVE, run continues from the same distance with a clear lane and a brief shield; second offer costs 300; third crash goes straight to results.
 - [ ] Crash with <150 CR: button reads NEED … CR, countdown expires or NO THANKS → results.
 - [ ] Shattered Belt (1.5-3 km): lane readable at full speed; difficulty feels fair through 4 km.
+
+## 0.3.0 additions (on device)
+
+- [ ] Laser fence: red bars flicker before switching on; flying through a bar while it is off is safe, while on it is a crash ("You clipped a laser fence").
+- [ ] Blast doors / swinging pylons / drifting boulders: motion is smooth (no jitter at 60 fps), the safe gap is always readable.
+- [ ] Portal (purple swirl, from ~0.6 km): flying through gives the WORMHOLE banner, violet tunnel, faster flight, orb lines; WORMHOLE EXIT banner with orb count after ~10 s.
+- [ ] Events: WARNING banner before each; Solar Flare glare never hides hazards; Meteor Shower has burning meteors in the lane and streaks in the sky; Power Failure in Silent Spires: lights stutter, go dark, headlight on, hazards still visible; +250 popup when it ends.
+- [ ] Frame rate during a laser grid, inside the wormhole and during a blackout (headlight) vs normal flight.

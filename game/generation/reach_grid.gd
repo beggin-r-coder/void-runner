@@ -64,7 +64,7 @@ func free_mask(obstacles: Array, z: float, inflate: float) -> PackedByteArray:
 		var c := cell_pos(i)
 		var p := Vector3(c.x, c.y, z)
 		for spec in near:
-			if (spec as ObstacleSpec).surface_distance(p) < inflate:
+			if (spec as ObstacleSpec).swept_distance(p) < inflate:
 				m[i] = 0
 				break
 	return m
@@ -194,7 +194,7 @@ func _obstacle_room(near: Array, c: Vector2, z: float) -> float:
 	var room := 3.0
 	for spec in near:
 		for dz in [-2.0, 0.0, 2.0]:
-			room = minf(room, (spec as ObstacleSpec).surface_distance(Vector3(c.x, c.y, z + dz)))
+			room = minf(room, (spec as ObstacleSpec).swept_distance(Vector3(c.x, c.y, z + dz)))
 	return clampf(room, 0.0, 3.0)
 
 

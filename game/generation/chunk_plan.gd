@@ -23,6 +23,13 @@ var powerup_alive: bool = false
 var powerup_node: Node3D
 var orb_mm: MultiMeshInstance3D       # all energy orbs of this chunk: one draw
 var pickup_alive: PackedByteArray = PackedByteArray()
+var movers: Array = []                 ## spawned ObstacleNodes with motion
+var bonus: bool = false                ## wormhole bonus chunk: no hazards, many orbs
+var portal_pos: Vector3 = Vector3.ZERO ## chunk-local wormhole entrance, on the route
+var portal_alive: bool = false
+var portal_node: Node3D
+var event: int = -1                    ## WorldEvents.Type active in this chunk
+var event_id: int = -1                 ## chunk index where this event began
 
 
 func z_end() -> float:

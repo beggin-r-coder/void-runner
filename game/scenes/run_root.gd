@@ -43,6 +43,22 @@ var _revive_count: int = 0
 var _revive_t: float = 0.0
 var _protect_t: float = 0.0
 var _shield_bubble: MeshInstance3D
+## Moving hazards, wormhole bonus zones and world events
+var event_fx: EventFX
+var hazard_time: float = 0.0
+var wormholes_entered: int = 0
+var events_completed: int = 0
+var _in_bonus: bool = false
+var _bonus_orbs0: int = 0
+var _wh_w: float = 0.0          ## wormhole atmosphere weight
+var _ev_type: int = -1          ## WorldEvents.Type being shown (also while fading)
+var _ev_theme: int = 0
+var _ev_id: int = -1            ## event the ship is inside (-1 none)
+var _ev_warned: int = -1
+var _ev_w: float = 0.0          ## event atmosphere weight
+var _ev_warn_t: float = 0.0
+var _base_env: Dictionary = {}
+var _overlay_on: bool = false
 var mats: GameMaterials
 var world: Node3D
 var dresser: WorldDresser
@@ -142,6 +158,10 @@ func _ready() -> void:
 	burst = BurstFX.new()
 	world.add_child(burst)
 	burst.setup(mats)
+	event_fx = EventFX.new()
+	event_fx.name = "EventFX"
+	world.add_child(event_fx)
+	event_fx.setup(cam, ship, mats)
 	cam.setup(ship, cfg)
 
 	_build_ui()
@@ -351,6 +371,134 @@ func _apply_theme(p: ThemeProfile) -> void:
 	env.tonemap_exposure = p.exposure
 	fx.set_theme_color(p.speedline_color)
 	fx.set_weather(p.weather)
+	_base_env = {"sun": p.sun_energy, "amb": p.ambient_energy, "amb_col": p.ambient_color, "fog_col": p.fog_color, "fog_d": p.fog_density, "glow": p.glow_intensity, "exp": p.exposure}
+	_apply_overlays()
+
+
+## Event / wormhole atmosphere on top of the current theme values.
+func _apply_overlays() -> void:
+	if _base_env.is_empty():
+		return
+	var sun_e: float = _base_env["sun"]
+	var amb: float = _base_env["amb"]
+	var amb_col: Color = _base_env["amb_col"]
+	var fog_col: Color = _base_env["fog_col"]
+	var fog_d: float = _base_env["fog_d"]
+	var glow: float = _base_env["glow"]
+	var ex: float = _base_env["exp"]
+	var bg := 1.0
+	var head := 0.0
+	var w := _ev_w
+	match _ev_type:
+		WorldEvents.Type.FLARE:
+			# glare waves roll in every ~2.4 s
+			var p := pow(0.5 + 0.5 * sin(hazard_time * TAU / 2.4), 6.0)
+			# (kept moderate: hazards must stay readable at the peak)
+			sun_e *= 1.0 + w * (0.5 + 1.1 * p)
+			ex *= 1.0 + w * (0.05 + 0.18 * p)
+			glow *= 1.0 + w * 0.35
+			fog_col = fog_col.lerp(Color(1.0, 0.82, 0.55), w * (0.15 + 0.2 * p))
+			if w > 0.01 and high_quality:
+				_flash = maxf(_flash, w * p * 0.1)
+				_flash_color = Color(1.0, 0.85, 0.6)
+		WorldEvents.Type.BLACKOUT:
+			var k := 1.0 - w * 0.88
+			if _ev_warn_t > 0.0 and fmod(hazard_time * 7.3, 1.0) < 0.2:
+				k *= 0.3  # the lights stutter before they die
+			sun_e *= k * k
+			amb *= maxf(k, 0.16)
+			bg = k
+			fog_col = fog_col.darkened(w * 0.8)
+			# emergency strobes
+			amb_col = amb_col.lerp(Color(1.0, 0.15, 0.1), w * 0.55 * pow(0.5 + 0.5 * sin(hazard_time * TAU / 1.6), 8.0))
+			head = w
+		WorldEvents.Type.METEORS:
+			fog_col = fog_col.lerp(Color(1.0, 0.45, 0.2), w * 0.22)
+	if _wh_w > 0.001:
+		fog_col = fog_col.lerp(Color(0.18, 0.05, 0.45), _wh_w)
+		fog_d = lerpf(fog_d, 0.008, _wh_w)
+		ex *= 1.0 - 0.2 * _wh_w
+		sun_e *= 1.0 - 0.7 * _wh_w
+		amb_col = amb_col.lerp(Color(0.6, 0.45, 1.0), _wh_w * 0.6)
+		head *= 1.0 - _wh_w
+	sun.light_energy = sun_e
+	env.ambient_light_energy = amb
+	env.ambient_light_color = amb_col
+	env.fog_light_color = fog_col
+	env.fog_density = fog_d
+	env.glow_intensity = glow
+	env.tonemap_exposure = ex
+	env.background_energy_multiplier = bg
+	event_fx.set_headlight(head)
+
+
+## Wormhole + world-event bookkeeping, once per physics frame.
+func _update_zones(delta: float) -> void:
+	var live := session.is_live()
+	var plan := director.plan_at(ship.position.z)
+	var in_bonus := live and plan != null and plan.bonus
+	if in_bonus != _in_bonus:
+		_in_bonus = in_bonus
+		if not in_bonus and live:
+			ui.banner("WORMHOLE EXIT  -  +%d ORBS" % (score.orbs - _bonus_orbs0), GameUI.CYAN)
+			fx.warp_pulse()
+			ui.flash(Color(0.85, 0.9, 1.0), 0.25)
+			Sfx.play("whoosh", 0.8, -2.0)
+	_wh_w = move_toward(_wh_w, 1.0 if in_bonus else 0.0, delta * 2.5)
+	fx.weather.visible = _wh_w < 0.5
+	# world events
+	var eid := plan.event_id if live and plan != null else -1
+	if _ev_id >= 0 and eid != _ev_id:
+		if live:
+			score.bonus_points += WorldEvents.REWARD
+			events_completed += 1
+			ui.popup("SURVIVED THE %s  +%d" % [WorldEvents.name_for(_ev_theme), WorldEvents.REWARD], GameUI.GOLD)
+			Sfx.play("chime", 0.8)
+		_ev_id = -1
+	if eid >= 0 and eid != _ev_id:
+		_ev_id = eid
+		_ev_type = plan.event
+		_ev_theme = plan.theme
+		_ev_warn_t = 0.0
+		if _ev_warned != eid:
+			_ev_warned = eid
+			ui.banner("WARNING  -  " + WorldEvents.name_for(_ev_theme), Color(1.0, 0.35, 0.25))
+	if live and _ev_id < 0:
+		for p in director.plans:
+			var pp := p as ChunkPlan
+			if pp.event_id >= 0 and pp.event_id != _ev_warned and pp.z_start < ship.position.z and ship.position.z - pp.z_start < WorldEvents.WARN_AHEAD:
+				_ev_warned = pp.event_id
+				_ev_type = pp.event
+				_ev_theme = pp.theme
+				_ev_warn_t = (ship.position.z - pp.z_start) / maxf(ship.forward_speed, 1.0)
+				ui.banner("WARNING  -  " + WorldEvents.name_for(_ev_theme), Color(1.0, 0.35, 0.25))
+				Sfx.play("beep", 0.7)
+				break
+	_ev_warn_t = maxf(_ev_warn_t - delta, 0.0)
+	_ev_w = move_toward(_ev_w, 1.0 if _ev_id >= 0 else 0.0, delta / 1.5)
+	var hot := Color(1.0, 0.35, 0.1) if _ev_theme == 4 else Color(1.0, 0.6, 0.25)
+	event_fx.set_meteors(_ev_w > 0.05 and _ev_type == WorldEvents.Type.METEORS, hot)
+	if _ev_type == WorldEvents.Type.METEORS and _ev_w > 0.5 and not reduced_motion and fmod(hazard_time, 2.3) < delta:
+		cam.add_shake(0.18)  # distant impacts
+	if _ev_w > 0.0 or _wh_w > 0.0 or _ev_warn_t > 0.0:
+		_apply_overlays()
+		_overlay_on = true
+	elif _overlay_on:
+		_overlay_on = false
+		_apply_overlays()
+
+
+func _clear_zones() -> void:
+	_in_bonus = false
+	_wh_w = 0.0
+	_ev_id = -1
+	_ev_warned = -1
+	_ev_w = 0.0
+	_ev_warn_t = 0.0
+	if event_fx:
+		event_fx.set_meteors(false)
+	if fx.weather:
+		fx.weather.visible = true
 
 
 func _update_theme(delta: float) -> void:
@@ -375,6 +523,8 @@ func _reset_world(seed_value: int, start_distance: float = 0.0, opening: int = 2
 	score.reset()
 	score.distance = start_distance
 	powerups.reset()
+	hazard_time = 0.0
+	_clear_zones()
 	_revive_count = 0
 	_protect_t = 0.0
 	if _shield_bubble:
@@ -505,6 +655,9 @@ func _physics_process(delta: float) -> void:
 	if ship.position.z < -ORIGIN_SHIFT_AT:
 		_shift_origin(-ship.position.z)
 	director.update_for_ship(ship.position.z, 1)
+	hazard_time += delta
+	dresser.animate(director.plans, hazard_time)
+	_update_zones(delta)
 	_update_theme(delta)
 	if ship.alive:
 		fx.sample_trails()
@@ -559,6 +712,8 @@ func _run_step(delta: float) -> void:
 			session.transition(RunSession.State.RUNNING)
 	if powerups.is_active(Powerups.Type.TIME_WARP):
 		target_speed *= 0.7
+	if _in_bonus:
+		target_speed *= director.bonus_speed_factor
 	ship.forward_speed = move_toward(ship.forward_speed, target_speed, delta * 20.0)
 	var d0 := ship.distance_travelled
 	if not ship.step(delta):
@@ -646,12 +801,35 @@ func _collect_pickups() -> void:
 				score.orbs += 1
 				dresser.collect_orb(plan, i)
 				Sfx.play("chime", 1.0 + 0.05 * (score.orbs % 8))
+		if plan.portal_alive:
+			var pp := plan.portal_pos + Vector3(0, 0, plan.z_start)
+			if absf(sp.z - pp.z) < 2.5 and Vector2(sp.x - pp.x, sp.y - pp.y).length() < 3.0:
+				_enter_wormhole(plan)
+				return  # the plan list was rebuilt
 		if plan.powerup_alive:
 			var pw := plan.powerup_pos + Vector3(0, 0, plan.z_start)
 			if pw.distance_squared_to(sp) < 2.6 * 2.6:
 				var t := plan.powerup_type
 				dresser.collect_powerup(plan)
 				activate_powerup(t)
+
+
+func _enter_wormhole(plan: ChunkPlan) -> void:
+	dresser.collect_portal(plan)
+	director.enter_bonus(ship.position.z)
+	wormholes_entered += 1
+	_bonus_orbs0 = score.orbs
+	var violet := Color(0.75, 0.45, 1.0)
+	ui.banner("BONUS ZONE  -  WORMHOLE", violet)
+	ui.flash(violet, 0.35)
+	_flash = 0.5
+	_flash_color = violet
+	fx.warp_pulse()
+	fx.surge(0.9)
+	cam.add_kick(8.0)
+	Sfx.play("whoosh", 0.6)
+	Sfx.play("chime", 0.5)
+	_vibrate(40)
 
 
 func activate_powerup(t: int) -> void:
@@ -793,6 +971,7 @@ func _revive() -> void:
 	ship.forward_speed = cfg.countdown_speed
 	ship.follower = _follower if autopilot_runs else null
 	director.reset(_run_seed + 7777 * _revive_count, ship.position.z, d, 1)
+	_clear_zones()
 	score.on_revive()
 	sensor.clear_tracking()
 	fx.clear_trails()

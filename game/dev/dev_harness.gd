@@ -133,7 +133,7 @@ func _build_stages() -> void:
 	STAGES.assign(["boot", "launch", "steer", "roll", "running", "band1", "pause", "powerups"])
 	for m in _milestones:
 		STAGES.append(m[0])
-	STAGES.append_array(["crash", "revive", "results", "hangar", "settings", "controls", "retry", "tilt"])
+	STAGES.append_array(["movers", "wormhole", "events", "crash", "revive", "results", "hangar", "settings", "controls", "retry", "tilt"])
 	_until = STAGES.size() - 1
 
 
@@ -422,6 +422,14 @@ func _autotest() -> void:
 			finish(1)
 			return
 		if await _stop_if_until(_si(ms[0])): return
+
+	# moving hazards, wormhole bonus zone, world events
+	await _movers_stage()
+	if await _stop_if_until(_si("movers")): return
+	await _wormhole_stage()
+	if await _stop_if_until(_si("wormhole")): return
+	await _events_stage()
+	if await _stop_if_until(_si("events")): return
 
 	# 11 crash: hands off the controls and fly straight until something is hit
 	# crash: hands off; the SAVE ME prompt appears (credits topped up via the ledger)
@@ -720,6 +728,107 @@ func _powerup_stage() -> void:
 	status(_si("powerups"), picked and absorbed and magnet_ok and warp_ok and double_ok, "  ".join(notes))
 
 
+## Spawned moving hazards follow their spec (collider too), lasers blink, and
+## the autopilot flies a forced run of moving-hazard chunks with collisions on.
+func _movers_stage() -> void:
+	var g := game
+	var notes: PackedStringArray = []
+	var ok := true
+	for id in [&"laser_grid", &"blast_doors", &"pendulums", &"drift_field"]:
+		g.director.force_module = id
+		_warp_to(g.ship.distance_travelled + 20.0)
+		g.director.force_module = &""
+		var node: ObstacleNode = null
+		var laser_nodes: Array = []
+		for p in g.director.plans:
+			for n in (p as ChunkPlan).movers:
+				if node == null and (n as ObstacleNode).spec.motion != ObstacleSpec.Motion.LASER:
+					node = n
+				if (n as ObstacleNode).spec.motion == ObstacleSpec.Motion.LASER:
+					laser_nodes.append(n)
+		var moved := 0.0
+		var collider_follows := true
+		var laser_toggles := laser_nodes.is_empty()
+		var on0 := {}
+		for n in laser_nodes:
+			on0[n] = (n as ObstacleNode).spec.live_on
+		var p0: Vector3 = node.position if node else Vector3.ZERO
+		for f in 40:
+			await g.get_tree().physics_frame
+			if node and is_instance_valid(node) and node.spec:
+				moved = maxf(moved, node.position.distance_to(p0))
+				collider_follows = collider_follows and node.position.is_equal_approx(node.spec.center + node.spec.live_offset)
+			for n in laser_nodes:
+				if is_instance_valid(n) and (n as ObstacleNode).spec and (n as ObstacleNode).spec.live_on != on0[n]:
+					laser_toggles = true
+		var alive: bool = await _wait(func() -> bool: return false, 2.5) or g.session.is_live()
+		var mod_ok: bool = alive and laser_toggles and (node == null and id == &"laser_grid" or moved > 0.5) and collider_follows
+		ok = ok and mod_ok
+		notes.append("%s moved=%.1fm%s" % [id, moved, " lasers_blink=%s" % laser_toggles if id == &"laser_grid" else ""])
+	status(_si("movers"), ok and g.session.is_live(), "  ".join(notes) + "  survived=%s" % g.session.is_live())
+
+
+## A portal on the route -> wormhole (no hazards, orbs, speed boost) -> exit.
+func _wormhole_stage() -> void:
+	var g := game
+	var pf: Vector2 = g.director.portal_first
+	g.director.portal_first = Vector2(40.0, 40.0)
+	_warp_to(g.ship.distance_travelled + 20.0)
+	g.director.portal_first = pf
+	var n0: int = g.wormholes_entered
+	var entered := await _wait(func() -> bool: return g.wormholes_entered > n0, 20.0)
+	var orbs0: int = g.score.orbs
+	var inside := await _wait(func() -> bool: return g._in_bonus and g._wh_w >= 1.0, 10.0)
+	var clean := true
+	for p in g.director.plans:
+		if (p as ChunkPlan).bonus and not (p as ChunkPlan).obstacles.is_empty():
+			clean = false
+	var v_in: float = g.ship.forward_speed
+	var out := await _wait(func() -> bool: return not g._in_bonus, 30.0)
+	var orbs: int = g.score.orbs - orbs0
+	await _wait(func() -> bool: return g._wh_w <= 0.0, 3.0)
+	var ok: bool = entered and inside and clean and out and orbs >= 20 and g._wh_w <= 0.0 and g.session.is_live()
+	status(_si("wormhole"), ok, "entered=%s inside=%s hazard_free=%s orbs=%d speed=%.0f m/s exited=%s" % [entered, inside, clean, orbs, v_in, out])
+
+
+## One world event per kind: warning, atmosphere, meteors in the layout, reward.
+func _events_stage() -> void:
+	var g := game
+	var notes: PackedStringArray = []
+	var ok := true
+	var ef: Vector2 = g.director.event_first
+	var diff: DifficultyProfile = g.DIFFICULTY
+	var loop := diff.theme_count * diff.theme_length
+	var base := floorf(g.ship.distance_travelled / loop + 1.0) * loop
+	for theme in [0, 1, 3]:
+		g.director.event_first = Vector2(260.0, 260.0)
+		_warp_to(base + theme * diff.theme_length + 200.0)
+		g.director.event_first = ef
+		var done0: int = g.events_completed
+		var b0: float = g.score.bonus_points
+		var active := await _wait(func() -> bool: return g._ev_id >= 0 and g._ev_w >= 1.0, 30.0)
+		var look := ""
+		match WorldEvents.type_for(theme):
+			WorldEvents.Type.BLACKOUT:
+				look = "ambient %.2f->%.2f headlight=%s" % [g._base_env["amb"], g.env.ambient_light_energy, g.event_fx.headlight.visible]
+				active = active and g.env.ambient_light_energy < float(g._base_env["amb"]) * 0.5 and g.event_fx.headlight.visible
+			WorldEvents.Type.METEORS:
+				var hot := 0
+				for p in g.director.plans:
+					for o in (p as ChunkPlan).obstacles:
+						if (o as ObstacleSpec).hot:
+							hot += 1
+				look = "meteors_in_layout=%d sky_streaks=%s" % [hot, g.event_fx.meteors.emitting]
+				active = active and hot > 0 and g.event_fx.meteors.emitting
+			WorldEvents.Type.FLARE:
+				look = "sun %.2f->max" % g._base_env["sun"]
+		var survived := await _wait(func() -> bool: return g.events_completed > done0, 40.0)
+		var paid: bool = g.score.bonus_points >= b0 + WorldEvents.REWARD
+		ok = ok and active and survived and paid
+		notes.append("%s: %s survived=%s +%d" % [WorldEvents.name_for(theme), look, survived, int(g.score.bonus_points - b0)])
+	status(_si("events"), ok and g.session.is_live(), "  ".join(notes))
+
+
 func _nearest_orb_line() -> Vector2:
 	var g := game
 	for p in g.director.plans:
@@ -748,6 +857,8 @@ func _single_state() -> void:
 			g.ui.show_screen(st)
 			if st == "controls":
 				await _frames(3)
+		"lasers", "doors", "pendulums", "drift", "portal", "wormhole", "flare", "meteors", "blackout":
+			await _hazard_shot(st, d)
 		"tutorial", "countdown", "hud", "pause", "results", "roll", "bank", "revive", "powerups", "pickup":
 			if st == "powerups" or st == "pickup":
 				g.director.powerup_chance = 1.0
@@ -795,11 +906,51 @@ func _single_state() -> void:
 				for t in [Powerups.Type.SHIELD, Powerups.Type.MAGNET, Powerups.Type.DOUBLE]:
 					g.activate_powerup(t)
 				await _wait(func() -> bool: return false, 1.5)
-	if st not in ["roll", "bank"]:
+	if st not in ["roll", "bank", "lasers", "doors", "pendulums", "drift", "portal", "flare", "meteors", "blackout", "wormhole"]:
 		await _frames(20)
 	if flags.has("shot"):
 		await _shot(str(flags["shot"]))
 		finish(0)
+
+
+func _hazard_shot(st: String, d: float) -> void:
+	var g := game
+	var mods := {"lasers": &"laser_grid", "doors": &"blast_doors", "pendulums": &"pendulums", "drift": &"drift_field"}
+	var ev_theme := {"flare": 0, "meteors": 1, "blackout": 3}
+	g._start_run()
+	await _wait(func() -> bool: return g.session.is_live() and g.session.state != RunSession.State.COUNTDOWN, 10.0)
+	if mods.has(st):
+		g.director.force_module = mods[st]
+		_warp_to(maxf(d, 2400.0))
+		g.director.force_module = &""
+		var dist_ahead := float(flags.get("ahead", "28"))
+		await _wait(func() -> bool: return false, 1.0)
+		# stop when a moving hazard is ~dist_ahead in front
+		await _wait(func() -> bool:
+			for p in g.director.plans:
+				for n in (p as ChunkPlan).movers:
+					var dz: float = g.ship.position.z - (n as Node3D).global_position.z
+					if dz > dist_ahead - 4.0 and dz < dist_ahead + 2.0:
+						return true
+			return false, 10.0)
+	elif st == "portal" or st == "wormhole":
+		g.director.portal_first = Vector2(60.0, 60.0)
+		_warp_to(maxf(d, 1200.0))
+		if st == "portal":
+			await _wait(func() -> bool:
+				for p in g.director.plans:
+					if (p as ChunkPlan).portal_alive and g.ship.position.z - ((p as ChunkPlan).z_start + (p as ChunkPlan).portal_pos.z) < 34.0:
+						return true
+				return false, 15.0)
+		else:
+			await _wait(func() -> bool: return g._in_bonus and g._wh_w >= 1.0, 20.0)
+			await _wait(func() -> bool: return false, 1.5)
+	else:
+		var theme: int = ev_theme[st]
+		g.director.event_first = Vector2(200.0, 200.0)
+		_warp_to(maxf(d, theme * g.DIFFICULTY.theme_length + 9000.0 + 200.0))
+		await _wait(func() -> bool: return g._ev_id >= 0 and g._ev_w >= 1.0, 30.0)
+		await _wait(func() -> bool: return false, float(flags.get("settle", "1.0")))
 
 
 func _crash_into_nearest() -> void:
@@ -883,7 +1034,9 @@ func _on_soak_state(_prev: int, cur: int) -> void:
 	var survived := 0
 	for r in _soak_log:
 		survived += int(r["survived"])
-	var prewarm := {&"obs_0": 64, &"obs_1": 96, &"obs_2": 40, &"obs_3": 12, &"orbs": 8}
+	var prewarm := {&"orbs": 8, &"orbs_bonus": 7, &"dress_bonus": 7, &"portal": 1}
+	for k in 4:
+		prewarm[StringName("obs_%d" % k)] = WorldDresser.PREWARM[k]
 	for k in 6:
 		prewarm[StringName("dress_%d" % k)] = 7
 	print("[soak] SUMMARY: %d/%d runs reached %d m; pool created %d -> %d" % [survived, _soak_log.size(), int(_soak_distance), _soak_log[0]["created"], _soak_log[_soak_log.size() - 1]["created"]])

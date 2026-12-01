@@ -416,10 +416,13 @@ func popup(text: String, color: Color = CYAN) -> void:
 	_popup_box.scale = Vector2.ONE * 1.35
 
 
-func banner(text: String) -> void:
+## "TOP  -  MAIN". `accent` tints the top line and glow (default cyan).
+func banner(text: String, accent: Color = CYAN) -> void:
 	var parts := text.split("  -  ")
 	_banner_top.text = parts[0] if parts.size() > 1 else ""
 	_banner.text = parts[parts.size() - 1]
+	_banner_top.label_settings.font_color = Color(accent, 0.9)
+	_banner.label_settings.shadow_color = Color(accent, 0.45)
 	_banner_t = 3.2
 
 

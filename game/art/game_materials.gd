@@ -18,6 +18,10 @@ var noise_packed: Texture2D
 var rock_flat: Shader
 ## themes[i] = { "hazard": [BOX, SPHERE, CYL_V, CYL_H], "deco_rock", "deco_ruin", "crystal", ... }
 var themes: Array[Dictionary] = []
+## Shared materials for moving hazards, wormholes and world events.
+var shared: Dictionary = {}
+const WORMHOLE := preload("res://game/art/shaders/wormhole.gdshader")
+const PORTAL := preload("res://game/art/shaders/portal.gdshader")
 
 
 func _init(profiles: Array) -> void:
@@ -28,12 +32,13 @@ func _init(profiles: Array) -> void:
 	rock_flat = ROCK_SCENERY  # file-based so the export shader baker can precompile it
 	for i in profiles.size():
 		themes.append(_build_theme(i, profiles[i]))
+	_build_shared(profiles)
 
 
 ## Every material the game can draw (all worlds), for shader warm-up.
 func all_materials() -> Array[Material]:
 	var out: Array[Material] = []
-	for d in themes:
+	for d in themes + [shared]:
 		for v in (d as Dictionary).values():
 			if v is Material and not out.has(v):
 				out.append(v)
@@ -121,6 +126,29 @@ func shock(color: Color) -> ShaderMaterial:
 	m.shader = SHOCK
 	m.set_shader_parameter("color", color)
 	return m
+
+
+func _build_shared(profiles: Array) -> void:
+	var red := Color(1.0, 0.16, 0.28)
+	var on := energy(red, 6.0)
+	on.set_shader_parameter("pulse_speed", 24.0)
+	shared["laser_on"] = on
+	shared["laser_off"] = energy(red, 0.5)
+	# burning meteor: basalt with wide glowing cracks
+	var lava_world: ThemeProfile = profiles[mini(4, profiles.size() - 1)]
+	var hot := rock(lava_world, true, 3.0, 0.12)
+	hot.set_shader_parameter("vein_width", 0.07)
+	hot.set_shader_parameter("rim_strength", 1.4)
+	shared["meteor"] = hot
+	var tunnel := ShaderMaterial.new()
+	tunnel.shader = WORMHOLE
+	shared["wormhole"] = tunnel
+	shared["portal_ring"] = energy(Color(0.75, 0.45, 1.0), 4.0)
+	var disc := ShaderMaterial.new()
+	disc.shader = PORTAL
+	shared["portal_disc"] = disc
+	shared["wormhole_hoop"] = energy(Color(0.4, 0.95, 1.0), 3.5)
+	shared["meteor_streak"] = energy(Color(1.0, 0.55, 0.2), 5.0)
 
 
 func _build_theme(index: int, p: ThemeProfile) -> Dictionary:

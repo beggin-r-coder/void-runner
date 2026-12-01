@@ -15,6 +15,8 @@ DashPanda Studios · Android · Godot 4.7.2 (pinned) · typed GDScript · landsc
 
 ![Fluid engine plume, consecutive frames](media/engine_plume.jpg)
 
+![Moving hazards, wormhole and world events](media/variety_grid.jpg)
+
 ![Tilt steering settings, recalibrate and hint](media/tilt_steering.jpg)
 
 ![Steering before vs after](media/steering_smoothness.png)
@@ -55,6 +57,9 @@ DashPanda Studios · Android · Godot 4.7.2 (pinned) · typed GDScript · landsc
 | "SAVE ME?" revive after a crash: 5 s countdown ring, costs 150 CR then doubles (max 2 per run), keeps distance/score, rebuilds a fresh safe corridor ahead and gives 3 s of invulnerability | ✅ autotest stage `revive`, flow smoke |
 | Custom roll-button layout: Settings → CONTROLS LAYOUT, drag each button, size + opacity sliders, presets (Corners / Both right / Both left), reset | ✅ autotest stage `controls` |
 | Difficulty curve: gentler density ramp (0.5 → 1.0 across 0 / 0.8 / 2.0 / 3.6 km), top speed reached at 6.5 km; Shattered Belt decluttered (fewer, darker background rocks pushed outside the flight lane, readable hazard asteroids) | ✅ bot survival + 10-run soak |
+| Moving hazards (from 0.8 km): **laser fences** that blink in two alternating sets with a warning flicker, **blast doors** that slide shut to a guaranteed gap, **swinging pylons** (pendulums from above or below), **drifting boulders**; drifting rocks also mixed into debris fields. The validator certifies the whole swept volume (lasers count as always on), so the safe line exists at every moment; timing the motion opens riskier shortcuts | ✅ `run_tests.gd` → movers (route clear at 60 sampled moments per hazard), bot survives on the real clock; autotest stage `movers` |
+| Wormhole bonus zones: a swirling portal in a breather chunk every ~1.3–1.8 km; fly through it for ~10 s of hazard-free tunnel at +25% speed packed with orb lines and rings, then a breather back into the sector | ✅ `run_tests.gd` → wormhole; autotest stage `wormhole` |
+| World events (one every ~1.2–1.7 km, ~520 m long, warned ~170 m ahead, +250 for flying through): **Solar Flare / Solar Storm** (glare waves), **Meteor Shower / Eruption** (burning meteors drift through the lane - part of the certified layout - plus streaks across the sky), **Power Failure / Deep Dark** (the lights stutter and die, emergency strobes, ship headlight) | ✅ `run_tests.gd` → events; autotest stage `events` |
 | Ads / billing / consent / telemetry | ⛔ excluded from prototype (per guide) |
 
 Everything visual is generated at runtime – procedural meshes (ship, rocks, asteroids, canyon walls,

@@ -8,7 +8,7 @@ extends Node3D
 
 signal chunk_planned(plan: ChunkPlan)
 
-const GENERATOR_VERSION := 1
+const GENERATOR_VERSION := 2  # v2: moving hazards, portals, world events
 const MAX_ATTEMPTS := 10
 const DESPAWN_BEHIND := 40.0
 
@@ -44,6 +44,25 @@ var _chunk_index: int = 0
 var _pressure: float = 0.0
 var _recovery_queue: int = 0
 var _last_theme: int = 0
+## Wormhole bonus zones: a portal sits in a hazard-free breather chunk; flying
+## through it (RunRoot) replaces the corridor ahead with bonus chunks.
+var portals_enabled: bool = true
+var portal_first: Vector2 = Vector2(550.0, 800.0)
+var portal_every: Vector2 = Vector2(1300.0, 1800.0)
+var bonus_seconds: float = 10.0
+var bonus_speed_factor: float = 1.25
+var _wormhole_def: ChunkDefinition
+var _bonus_queue: int = 0
+var _next_portal_at: float = INF
+## World events (WorldEvents): planned by distance, one sector-typed event
+## at a time; meteors become part of the certified layout.
+var events_enabled: bool = true
+var event_first: Vector2 = Vector2(800.0, 1100.0)
+var event_every: Vector2 = Vector2(1200.0, 1700.0)
+var _event_left: int = 0
+var _event_type: int = -1
+var _event_id: int = -1
+var _next_event_at: float = INF
 
 
 func setup(p_handling: HandlingConfig, p_difficulty: DifficultyProfile, p_dresser: WorldDresser = null) -> void:
@@ -55,6 +74,7 @@ func setup(p_handling: HandlingConfig, p_difficulty: DifficultyProfile, p_dresse
 	for d in defs:
 		if d.is_recovery:
 			_recovery_def = d
+	_wormhole_def = ChunkDefinition.make(&"wormhole", 100.0, 0.0, 99)
 
 
 func reset(seed_value: int, ship_z: float = 0.0, start_distance: float = 0.0, opening_recovery: int = 2) -> void:
@@ -72,6 +92,13 @@ func reset(seed_value: int, ship_z: float = 0.0, start_distance: float = 0.0, op
 	_last_theme = difficulty.theme_for(maxf(_next_distance, 0.0))
 	rejected_layouts = 0
 	fallback_count = 0
+	_bonus_queue = 0
+	_event_left = 0
+	_event_type = -1
+	var pr := seeds.stream("portal")
+	_next_portal_at = maxf(start_distance, 0.0) + pr.randf_range(portal_first.x, portal_first.y) if portals_enabled else INF
+	var er := seeds.stream("event")
+	_next_event_at = maxf(start_distance, 0.0) + er.randf_range(event_first.x, event_first.y) if events_enabled else INF
 	fill(1000, false)
 
 
@@ -189,7 +216,15 @@ func safe_target(z_world: float) -> Vector2:
 	return Vector2(last.x, last.y)
 
 
+## Dev harness: always pick this module (screenshots / stage checks).
+var force_module: StringName = &""
+
+
 func _pick(band: int, rng: RandomNumberGenerator) -> ChunkDefinition:
+	if force_module != &"":
+		for d in defs:
+			if d.id == force_module:
+				return d
 	var total := 0.0
 	for d in defs:
 		if not d.is_recovery and d.min_band <= band:
@@ -220,6 +255,13 @@ func _plan_next_impl() -> ChunkPlan:
 	var speed := speed_at(dist + 120.0)
 	var route := seeds.stream("route")
 	var hazard := seeds.stream("hazard")
+	if _bonus_queue > 0:
+		_bonus_queue -= 1
+		_last_theme = theme
+		return _plan_bonus(theme, band, speed)
+	if theme != _last_theme:
+		_event_left = 0  # an event never crosses into another sector
+	var want_portal := false
 	var def: ChunkDefinition
 	if _recovery_queue > 0:
 		def = _recovery_def
@@ -229,9 +271,25 @@ func _plan_next_impl() -> ChunkPlan:
 	elif _pressure >= difficulty.pressure_seconds * speed:
 		def = _recovery_def
 		_pressure = 0.0
+	elif dist >= _next_portal_at and _event_left == 0 and _chunk_index >= 3:
+		def = _recovery_def  # a breather that holds a wormhole portal
+		want_portal = true
+		_pressure = 0.0
+		_next_portal_at = dist + seeds.stream("portal").randf_range(portal_every.x, portal_every.y)
 	else:
 		def = _pick(band, route)
 	_last_theme = theme
+	# world event window
+	if _event_left == 0 and dist >= _next_event_at and _chunk_index >= 3 and not want_portal:
+		_event_left = int(ceil(WorldEvents.LENGTH / 100.0))
+		_event_type = WorldEvents.type_for(theme)
+		_event_id = _chunk_index
+		_next_event_at = dist + WorldEvents.LENGTH + seeds.stream("event").randf_range(event_every.x, event_every.y)
+		_next_portal_at = maxf(_next_portal_at, dist + WorldEvents.LENGTH + 100.0)
+	var event := -1
+	if _event_left > 0:
+		event = _event_type
+		_event_left -= 1
 
 	var plan := ChunkPlan.new()
 	plan.index = _chunk_index
@@ -249,6 +307,8 @@ func _plan_next_impl() -> ChunkPlan:
 	while attempts < MAX_ATTEMPTS:
 		attempts += 1
 		obstacles = ModuleLibrary.generate(def, hazard, band, difficulty.density_for(band))
+		if event == WorldEvents.Type.METEORS and not def.is_recovery:
+			obstacles.append_array(ModuleLibrary.meteors(hazard, def.length, 2 + mini(band, 2), 200))
 		result = grid.propagate(entry, obstacles, 0.0, -def.length, speed, handling)
 		if result["ok"]:
 			break
@@ -270,14 +330,91 @@ func _plan_next_impl() -> ChunkPlan:
 		var last := plan.safe_path[plan.safe_path.size() - 1]
 		_route_cell = grid.cell_index(Vector2(last.x, last.y))
 	plan.start_distance = _next_distance
+	plan.event = event
+	plan.event_id = _event_id if event >= 0 else -1
 	_place_pickups(plan, seeds.stream("pickup"))
 	_place_powerup(plan, seeds.stream("powerup"))
+	if want_portal and plan.safe_path.size() > 10:
+		plan.portal_pos = plan.safe_path[int(plan.safe_path.size() * 0.8)]
+		plan.portal_alive = true
+		for i in range(plan.pickups.size() - 1, -1, -1):
+			if plan.pickups[i].distance_to(plan.portal_pos) < 6.0:
+				plan.pickups.remove_at(i)
+		plan.powerup_alive = false
 	_exit_mask = result["exit"]
 	if not def.is_recovery:
 		_pressure += def.length
 	_next_distance += def.length
 	_chunk_index += 1
 	return plan
+
+
+## Wormhole chunk: no hazards; a gentle weaving line packed with orbs, plus
+## orb rings to thread. Starts and ends at the current route cell so the
+## certified route stays continuous.
+func _plan_bonus(theme: int, band: int, speed: float) -> ChunkPlan:
+	var plan := ChunkPlan.new()
+	plan.index = _chunk_index
+	plan.band = band
+	plan.theme = theme
+	plan.speed = speed
+	plan.bonus = true
+	plan.definition = _wormhole_def
+	plan.length = _wormhole_def.length
+	plan.exit_mask = grid.full()
+	var start := grid.cell_pos(_route_cell)
+	var ax := minf(4.0, handling.bounds_half_width - 1.0 - absf(start.x))
+	var ay := minf(1.8, handling.bounds_half_height - 1.0 - absf(start.y))
+	var rng := seeds.stream("pickup")
+	var flip := -1.0 if rng.randf() < 0.5 else 1.0
+	var n := int(plan.length / ReachGrid.STEP)
+	for k in n:
+		var z := -float(k + 1) * ReachGrid.STEP
+		var u := float(k + 1) / n
+		plan.safe_path.append(Vector3(start.x + flip * ax * sin(u * TAU), start.y + ay * sin(u * TAU * 2.0), z))
+	for k in range(2, n - 1, 3):
+		plan.pickups.append(plan.safe_path[k])
+	for k in [int(n * (0.3 if rng.randf() < 0.5 else 0.7))]:
+		var c := plan.safe_path[k]
+		for j in 8:
+			var a := TAU * j / 8.0
+			plan.pickups.append(c + Vector3(cos(a) * 1.7, sin(a) * 1.7, 0.0))
+	plan.start_distance = _next_distance
+	_next_distance += plan.length
+	_chunk_index += 1
+	return plan
+
+
+## Main thread: the ship flew through a portal. Everything planned beyond the
+## current chunk is replaced by wormhole chunks (~bonus_seconds long), then a
+## breather chunk back into the sector.
+func enter_bonus(ship_z: float) -> int:
+	_drop_pending()
+	var cur := -1
+	for i in plans.size():
+		if plans[i].z_start >= ship_z and plans[i].z_end() < ship_z:
+			cur = i
+	if cur < 0:
+		return 0
+	while plans.size() > cur + 1:
+		var p: ChunkPlan = plans.pop_back()
+		if dresser:
+			dresser.despawn(p)
+	var here := plans[cur]
+	_next_z = here.z_end()
+	_next_distance = here.start_distance + here.length
+	_chunk_index = here.index + 1
+	if not here.safe_path.is_empty():
+		var last := here.safe_path[here.safe_path.size() - 1]
+		_route_cell = grid.cell_index(Vector2(last.x, last.y))
+	var v := speed_at(_next_distance) * bonus_speed_factor
+	_bonus_queue = maxi(int(ceil(bonus_seconds * v / _wormhole_def.length)), 2)
+	_recovery_queue = 1
+	_event_left = 0
+	_pressure = 0.0
+	var n := _bonus_queue
+	fill(3, false)
+	return n
 
 
 ## Moving-average smoothing of the quantized route; a smoothed point is kept
@@ -298,7 +435,7 @@ func _smooth_route(path: PackedVector3Array, obstacles: Array) -> PackedVector3A
 				var cand: Vector3 = src[k].lerp(avg, alpha)
 				var ok := true
 				for o in obstacles:
-					if (o as ObstacleSpec).surface_distance(cand) < inflate:
+					if (o as ObstacleSpec).swept_distance(cand) < inflate:
 						ok = false
 						break
 				if ok:

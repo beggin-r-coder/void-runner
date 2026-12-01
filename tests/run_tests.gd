@@ -24,6 +24,9 @@ func _initialize() -> void:
 	if _want("seed"): test_seed_determinism()
 	if _want("reach"): test_reachability()
 	if _want("bot"): test_bot_survival()
+	if _want("movers"): test_moving_hazards()
+	if _want("wormhole"): test_wormhole()
+	if _want("events"): test_world_events()
 	if _want("decor"): test_decor_envelope()
 	if _want("tilt"): test_tilt_math()
 	if _want("orbs"): test_orbs_visible()
@@ -174,7 +177,7 @@ func test_reachability() -> void:
 					broken += 1
 				for q in p.safe_path:
 					for o in p.obstacles:
-						if (o as ObstacleSpec).surface_distance(q) < inflate - 0.001:
+						if (o as ObstacleSpec).swept_distance(q) < inflate - 0.001:
 							bad_path += 1
 		print("    band %d: %d chunks, %d fallbacks (%.1f%%)" % [band, chunks, fallbacks, 100.0 * fallbacks / maxf(chunks, 1)])
 		check(broken == 0, "band %d: every chunk chain has a continuous reachable volume" % band)
@@ -223,7 +226,10 @@ func test_bot_survival() -> void:
 			var dist := start
 			var end_z := d.plans[d.plans.size() - 1].z_end() + 5.0
 			var dt := 1.0 / 60.0
+			# moving hazards run on their real clock from a random start time
+			var clock := float(s % 13) * 0.77
 			while pos.z > end_z:
+				clock += dt
 				var speed := d.speed_at(dist)
 				var res := follower.sample(pos.z, speed)
 				var desired: Vector2 = (res[0] - Vector2(pos.x, pos.y)) * follower.gain + res[1]
@@ -241,6 +247,7 @@ func test_bot_survival() -> void:
 				var local := pos - Vector3(0, 0, p.z_start)
 				var hit := false
 				for o in p.obstacles:
+					(o as ObstacleSpec).animate(clock)
 					var c := (o as ObstacleSpec).surface_distance(local) - cfg.ship_radius
 					min_clear = minf(min_clear, c)
 					if c < 0.0:
@@ -340,6 +347,163 @@ func test_tilt_math() -> void:
 
 ## Energy orbs must actually render: the chunk's orb MultiMesh is in the tree,
 ## visible, and has one placed instance per pickup - across pool reuse.
+## Moving hazards: the certified route stays clear of the hazard at EVERY
+## moment of its cycle (sampled on the real clock), hazards really move, and
+## lasers really switch off.
+func test_moving_hazards() -> void:
+	var n := maxi(seeds_per_band / 5, 40)
+	print("[moving hazards: %d layouts per module and band]" % n)
+	var grid := ReachGrid.new(HANDLING.bounds_half_width, HANDLING.bounds_half_height)
+	var inflate := HANDLING.ship_radius + HANDLING.safety_margin
+	var defs := ModuleLibrary.definitions()
+	var t0 := Time.get_ticks_msec()
+	for id in [&"drift_field", &"blast_doors", &"laser_grid", &"pendulums", &"debris_gap"]:
+		var def: ChunkDefinition = null
+		for dd in defs:
+			if dd.id == id:
+				def = dd
+		var certified := 0
+		var hits := 0
+		var min_clear := INF
+		var moved_ok := true
+		var movers := 0
+		for band in range(maxi(def.min_band, 1), 4):
+			for sd in n:
+				var rng := RandomNumberGenerator.new()
+				rng.seed = 4242 + sd * 131 + band * 7
+				var obs := ModuleLibrary.generate(def, rng, band, DIFFICULTY.density_for(band))
+				var res := grid.propagate(grid.full(), obs, 0.0, -def.length, 50.0, HANDLING)
+				if not res["ok"]:
+					continue
+				certified += 1
+				var path := grid.backtrack(res, Vector2.ZERO, obs)
+				for o in obs:
+					var spec := o as ObstacleSpec
+					if not spec.is_moving():
+						continue
+					movers += 1
+					# does it move / blink?
+					var span := 0.0
+					var on_seen := false
+					var off_seen := false
+					var bb := AABB()
+					for k in 24:
+						spec.animate(spec.period * k / 24.0)
+						bb = AABB(spec.live_offset, Vector3.ZERO) if k == 0 else bb.expand(spec.live_offset)
+						span = bb.size.length()
+						on_seen = on_seen or spec.live_on
+						off_seen = off_seen or not spec.live_on
+					if spec.motion == ObstacleSpec.Motion.LASER:
+						moved_ok = moved_ok and on_seen and off_seen
+					else:
+						moved_ok = moved_ok and span > 1.0
+					# route clearance at every sampled moment
+					for k in 60:
+						spec.animate(spec.period * k / 60.0)
+						for q in path:
+							if absf(q.z - spec.center.z) > spec.half_z() + 3.0:
+								continue
+							var c := spec.surface_distance(q)
+							min_clear = minf(min_clear, c)
+							if c < HANDLING.ship_radius:
+								hits += 1
+					spec.reset_live()
+		check(certified > n / 2 and movers > 0, "%s: %d layouts certified with %d moving hazards" % [id, certified, movers])
+		check(moved_ok, "%s: every moving hazard moves > 1 m (lasers switch on and off)" % id)
+		check(hits == 0 and min_clear >= inflate - 0.3, "%s: certified route never touched at any moment (min clearance %.2f m, need >= %.2f)" % [id, min_clear, inflate - 0.3])
+	var las := ObstacleSpec.beam(Vector3(0, 0, -10), 12.5, 0.3, 0).laser(2.0, 0.0, 0.5)
+	las.animate(1.5)
+	check(not las.live_on and las.surface_distance(Vector3(0, 0, -10)) > 100.0, "a laser that is off is not a hazard")
+	print("    (%.1f s)" % ((Time.get_ticks_msec() - t0) / 1000.0))
+
+
+## Flying through a portal swaps the corridor ahead for hazard-free wormhole
+## chunks full of orbs, then a breather chunk; the route stays continuous.
+func test_wormhole() -> void:
+	print("[wormhole bonus zones]")
+	var d := CorridorDirector.new()
+	d.setup(HANDLING, DIFFICULTY)
+	d.active_target = 12
+	d.prepared_ahead = 0
+	var portals := 0
+	var portal_ok := true
+	var seen := {}
+	for sd in 20:
+		d.reset(300 + sd * 17, 0.0, 400.0 + sd * 150.0, 0)
+		for i in 12:
+			for p in d.plans:
+				var plan := p as ChunkPlan
+				if plan.portal_alive and not seen.has(plan):
+					seen[plan] = true
+					portals += 1
+					portal_ok = portal_ok and plan.definition.is_recovery and plan.obstacles.is_empty() and plan.safe_path.has(plan.portal_pos)
+			d.plans.pop_front()
+			d.fill(10)
+	check(portals > 0 and portal_ok, "portals appear in hazard-free breather chunks, on the certified route (%d seen)" % portals)
+	d.reset(77, 0.0, 1000.0, 0)
+	var here := d.plans[1]
+	var end_prev := here.safe_path[here.safe_path.size() - 1]
+	var z_mid := here.z_start - here.length * 0.5
+	var count := d.enter_bonus(z_mid)
+	var bonus: Array = []
+	for p in d.plans:
+		if (p as ChunkPlan).bonus:
+			bonus.append(p)
+	var clean := true
+	var orbs := 0
+	for p in bonus:
+		clean = clean and (p as ChunkPlan).obstacles.is_empty()
+		orbs += (p as ChunkPlan).pickups.size()
+	check(bonus.size() == count and count >= 2 and clean, "enter_bonus queues %d hazard-free wormhole chunks" % count)
+	check(orbs >= count * 20, "wormhole is packed with orbs (%d)" % orbs)
+	var first := bonus[0] as ChunkPlan
+	check(Vector2(first.safe_path[0].x, first.safe_path[0].y).distance_to(Vector2(end_prev.x, end_prev.y)) < 2.5 and absf(first.z_start - here.z_end()) < 0.01, "wormhole route continues from the chunk with the portal")
+	var after: ChunkPlan = d.plans[d.plans.find(bonus[bonus.size() - 1]) + 1] if d.plans.find(bonus[bonus.size() - 1]) + 1 < d.plans.size() else null
+	check(after != null and after.definition.is_recovery and not after.bonus, "a breather chunk follows the wormhole")
+	d.free()
+
+
+## World events are planned into the corridor by distance: sector-typed,
+## warned, and meteors are part of the certified layout.
+func test_world_events() -> void:
+	print("[world events]")
+	var d := CorridorDirector.new()
+	d.setup(HANDLING, DIFFICULTY)
+	d.active_target = 10
+	d.prepared_ahead = 0
+	d.event_first = Vector2(150.0, 150.0)
+	d.portals_enabled = false
+	var inflate := HANDLING.ship_radius + HANDLING.safety_margin
+	for theme in DIFFICULTY.theme_count:
+		var start := theme * DIFFICULTY.theme_length + 200.0
+		d.reset(900 + theme, 0.0, start, 0)
+		var ev_chunks := 0
+		var meteors := 0
+		var bad := 0
+		for p in d.plans:
+			var plan := p as ChunkPlan
+			if plan.event < 0:
+				continue
+			ev_chunks += 1
+			for o in plan.obstacles:
+				if (o as ObstacleSpec).hot:
+					meteors += 1
+			for q in plan.safe_path:
+				for o in plan.obstacles:
+					if (o as ObstacleSpec).swept_distance(q) < inflate - 0.001:
+						bad += 1
+		var want := WorldEvents.type_for(theme)
+		var typed := true
+		for p in d.plans:
+			if (p as ChunkPlan).event >= 0:
+				typed = typed and (p as ChunkPlan).event == want
+		var ok := ev_chunks >= 4 and typed and bad == 0
+		if want == WorldEvents.Type.METEORS:
+			ok = ok and meteors > 0
+		check(ok, "sector %d: %s covers %d chunks%s, route certified" % [theme + 1, WorldEvents.name_for(theme), ev_chunks, (", %d meteors" % meteors) if want == WorldEvents.Type.METEORS else ""])
+	d.free()
+
+
 func test_orbs_visible() -> void:
 	print("[energy orbs are visible]")
 	var themes: Array = load("res://game/scenes/run_root.gd").THEMES

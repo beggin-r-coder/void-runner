@@ -8,7 +8,7 @@ var profiles: Array
 var pool: NodePool
 var _storage: Node3D
 var _meshes: Dictionary = {}
-const PREWARM := [64, 96, 40, 12]
+const PREWARM := [64, 96, 56, 28]
 
 
 func setup(p_profiles: Array, p_materials: GameMaterials) -> void:
@@ -24,7 +24,10 @@ func setup(p_profiles: Array, p_materials: GameMaterials) -> void:
 	for k in 4:
 		var kind := k
 		pool.register(StringName("obs_%d" % k), func() -> Node: return ObstacleNode.new(kind), PREWARM[k])
-	pool.register(&"orbs", _make_orbs, 8)
+	pool.register(&"orbs", _make_orbs.bind(10), 8)
+	pool.register(&"orbs_bonus", _make_orbs.bind(48), 7)
+	pool.register(&"dress_bonus", _make_wormhole, 7)
+	pool.register(&"portal", _make_portal, 1)
 	for t in 4:
 		var tt := t
 		pool.register(StringName("pu_%d" % t), func() -> Node: return _make_powerup(tt), 1)
@@ -94,17 +97,30 @@ func spawn(plan: ChunkPlan, parent: Node3D, rng: RandomNumberGenerator) -> void:
 	plan.root = root
 	var prof: ThemeProfile = profiles[plan.theme]
 	var tm: Dictionary = materials.themes[plan.theme]
+	plan.movers = []
 	for o in plan.obstacles:
 		var spec := o as ObstacleSpec
 		var node := pool.acquire(StringName("obs_%d" % spec.kind)) as ObstacleNode
 		node.reparent(root, false)
-		node.configure(spec, hazard_mesh(prof.dresser_kind, spec), (tm["hazard"] as Array)[spec.kind], ModuleLibrary.hazard_name(prof.dresser_kind, spec.kind))
+		var mat: Material = (tm["hazard"] as Array)[spec.kind]
+		var mesh := hazard_mesh(prof.dresser_kind, spec)
+		if spec.motion == ObstacleSpec.Motion.LASER:
+			mat = materials.shared["laser_on"]
+			mesh = _meshes["cyl"]
+		elif spec.hot:
+			mat = materials.shared["meteor"]
+			mesh = (_meshes["asteroids"] as Array)[spec.variant % 8]
+		var hname := spec.label if spec.label != "" else ModuleLibrary.hazard_name(prof.dresser_kind, spec.kind)
+		node.configure(spec, mesh, mat, hname)
+		node.mat_off = materials.shared["laser_off"]
+		if spec.is_moving():
+			plan.movers.append(node)
 	plan.pickup_alive = PackedByteArray()
 	plan.pickup_alive.resize(plan.pickups.size())
 	plan.pickup_alive.fill(1)
 	plan.orb_mm = null
 	if not plan.pickups.is_empty():
-		var omi := pool.acquire(&"orbs") as MultiMeshInstance3D
+		var omi := pool.acquire(&"orbs_bonus" if plan.pickups.size() > 10 else &"orbs") as MultiMeshInstance3D
 		omi.reparent(root, false)
 		omi.position = Vector3.ZERO
 		var mm := omi.multimesh
@@ -118,7 +134,13 @@ func spawn(plan: ChunkPlan, parent: Node3D, rng: RandomNumberGenerator) -> void:
 		pu.reparent(root, false)
 		pu.position = plan.powerup_pos
 		plan.powerup_node = pu
-	var dress := pool.acquire(StringName("dress_%d" % prof.dresser_kind)) as Node3D
+	plan.portal_node = null
+	if plan.portal_alive:
+		var portal := pool.acquire(&"portal") as Node3D
+		portal.reparent(root, false)
+		portal.position = plan.portal_pos
+		plan.portal_node = portal
+	var dress := pool.acquire(&"dress_bonus" if plan.bonus else StringName("dress_%d" % prof.dresser_kind)) as Node3D
 	dress.reparent(root, false)
 	dress.position = Vector3.ZERO
 	dress.call("randomize_layout", rng, plan.length, tm)
@@ -135,6 +157,23 @@ func despawn(plan: ChunkPlan) -> void:
 	plan.root.queue_free()
 	plan.root = null
 	plan.orb_mm = null
+	plan.movers = []
+	plan.portal_node = null
+
+
+## Poses every moving hazard of the spawned chunks at run time t.
+func animate(plans: Array, t: float) -> void:
+	for p in plans:
+		for n in (p as ChunkPlan).movers:
+			(n as ObstacleNode).animate(t)
+
+
+func collect_portal(plan: ChunkPlan) -> void:
+	plan.portal_alive = false
+	if plan.portal_node:
+		plan.portal_node.reparent(_storage, false)
+		pool.release(plan.portal_node)
+		plan.portal_node = null
 
 
 func collect_powerup(plan: ChunkPlan) -> void:
@@ -152,7 +191,7 @@ func collect_orb(plan: ChunkPlan, i: int) -> void:
 		plan.orb_mm.multimesh.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), plan.pickups[i]))
 
 
-func _make_orbs() -> Node:
+func _make_orbs(capacity: int) -> Node:
 	var core := SphereMesh.new()
 	core.radius = 0.32
 	core.height = 0.64
@@ -167,7 +206,7 @@ func _make_orbs() -> Node:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = mesh
-	mm.instance_count = 10
+	mm.instance_count = capacity
 	var omi := MultiMeshInstance3D.new()
 	omi.multimesh = mm
 	var mat := materials.energy(Color(1.0, 0.76, 0.28), 3.6)
@@ -216,6 +255,38 @@ func _make_powerup(t: int) -> Node:
 	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(halo)
 	root.spin_node = gem
+	return root
+
+
+func _make_wormhole() -> Node:
+	var w := WormholeDressing.new()
+	w.materials = materials
+	w.build()
+	return w
+
+
+## Wormhole entrance: a swirling vortex disc inside a bright double ring.
+func _make_portal() -> Node:
+	var root := PooledVisual.new()
+	var disc := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2(6.4, 6.4)
+	disc.mesh = q
+	disc.material_override = materials.shared["portal_disc"]
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(disc)
+	for r in [[2.9, 3.25, 0.0], [3.45, 3.6, 0.35]]:
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = r[0]
+		tm.outer_radius = r[1]
+		tm.rings = 48
+		tm.ring_segments = 8
+		ring.mesh = tm
+		ring.material_override = materials.shared["portal_ring"]
+		ring.rotation = Vector3(PI * 0.5, 0, r[2])
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(ring)
 	return root
 
 

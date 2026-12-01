@@ -36,3 +36,12 @@ first-run safe opening (4 recovery chunks) is too long; camera height 2.3 m vs. 
 - Power-up chance 0.24 per chunk (from chunk 3), always on the certified safe line.
 - Revive: 150 CR base, doubles per use, 2 per run, 5 s decision window, 3 s invulnerability after resuming.
 - Needs on-device feel check: revive cost vs typical credits per run (~300-600), shield duration.
+
+## 0.3.0 - variety within a run (generator v2)
+
+- Moving modules (weight 0.7 each, min band 1; pendulums band 2): laser_grid, blast_doors, drift_field, pendulums. Debris fields: 30% of rocks drift (band >= 1).
+- Fairness: the validator and route smoothing use `ObstacleSpec.swept_distance` (all poses, <= 0.5 m apart; lasers always on). Measured min clearance of the certified route against live poses: 1.55 m (= ship radius + margin) for every module.
+- Doors close to a 4.8 m gap (horizontal) / 4.6 m (vertical); laser window 5.2 x 4.8 m; laser cycle 2.2-2.8 s, 55% on, 0.45 s warning flicker.
+- Wormhole: portal first at 550-800 m, then every 1300-1800 m (missed portals are not re-offered); ~10 s at x1.25 speed; orbs: line every 6 m + one ring of 8 per chunk (~130 per wormhole; first pass gave ~200, which made revives too cheap).
+- Events: first at 800-1100 m, then every 1200-1700 m after the previous one ends; 520 m; meteors 2-4 per chunk; reward 250. Flare glare toned down after a review render where hazards washed out.
+- Pool prewarm raised (CYL_V 56, CYL_H 28, bonus orbs/tunnels 7) to the 12-run soak peaks so laser grids never allocate mid-run.

@@ -30,6 +30,7 @@ with per-pixel shading and draw work, which is what changed.
 | 0.1.1 High (FSR from ~760p) | **126 ms** | **149 ms** | **~190** | **0.19 M** | **≤1.6 ms** (planning on a worker thread) |
 | 0.1.0 Low | 157 ms | 191 ms | | | |
 | 0.1.1 Low (FSR from ~620p) | **82 ms** | **97 ms** | | | |
+| 0.3.0 High (moving hazards, events, wormholes) | 117 ms | 146 ms | 159-221 | | worker-thread planning avg 12 ms / max 65 ms; main-thread director ≤ 1.8 ms |
 
 What changed: FSR 1.0 upscaling from ~760p (UI stays native) + dynamic resolution + 60 fps cap;
 ship ~60 → ~20 draws (merged static parts, instanced petals); orbs one instanced draw per chunk;
