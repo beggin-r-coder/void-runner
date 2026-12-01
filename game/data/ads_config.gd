@@ -1,14 +1,17 @@
 class_name AdsConfig
 extends RefCounted
-## AdMob identifiers. These are GOOGLE'S PUBLIC TEST IDS: they always serve
-## test ads and earn nothing. Before release, replace them with the IDs from
-## your AdMob account (AdMob > Apps > Void Runner > App settings / Ad units)
-## and set TEST_MODE = false. See docs/PLAY_STORE.md.
+## AdMob identifiers - LIVE ids of the Void Runner AdMob app.
+## Never tap live ads on your own phone: register it in AdMob > Settings >
+## Test devices (or put its hashed id in TEST_DEVICE_IDS) so it gets test ads.
+## Google's public test ids, for development builds:
+##   app   ca-app-pub-3940256099942544~3347511713
+##   rewarded      ca-app-pub-3940256099942544/5224354917
+##   interstitial  ca-app-pub-3940256099942544/1033173712
 
-const APP_ID := "ca-app-pub-3940256099942544~3347511713"
-const REWARDED_ID := "ca-app-pub-3940256099942544/5224354917"
-const INTERSTITIAL_ID := "ca-app-pub-3940256099942544/1033173712"
-const TEST_MODE := true
+const APP_ID := "ca-app-pub-2851506460377762~9439517410"
+const REWARDED_ID := "ca-app-pub-2851506460377762/3093600915"
+const INTERSTITIAL_ID := "ca-app-pub-2851506460377762/9043931595"
+const TEST_MODE := false
 ## Optional hashed test device ids (comma separated) from logcat, so your own
 ## phone gets test ads even with real ad units.
 const TEST_DEVICE_IDS := ""

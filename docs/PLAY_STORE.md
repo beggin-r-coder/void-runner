@@ -14,7 +14,7 @@ time - if a label differs, search the Play Console help for the section name.
 | Signed Android App Bundle (AAB) for Play, target API 36, arm64 | `tools/build_release.sh` → `builds/VoidRunner-1.0.0.aab` |
 | Signed APK for testing on your phone | same script → `builds/VoidRunner-1.0.0.apk` |
 | AdMob integration: rewarded revive (1 per run), rewarded double credits, interstitial between runs (never mid-run, not in the first 3 runs, at most every 3rd run, ≥ 150 s apart), Google UMP consent form + "Privacy" button in Settings | `addons/void_ads/`, `tools/android_plugin/`, `game/services/ad_service.gd`, `game/data/ads_config.gd` |
-| **Test** ad IDs (Google's public sample IDs) | `game/data/ads_config.gd` |
+| Live AdMob IDs (app + rewarded + interstitial) | `game/data/ads_config.gd` |
 | Store icon, feature graphic, 8 screenshots | `media/store/` |
 | Listing texts | `docs/store_listing.md` |
 | Privacy policy (fill in the placeholders and host it) | `docs/privacy_policy.html` |
